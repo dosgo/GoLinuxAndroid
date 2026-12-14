@@ -33,7 +33,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## go-linux 改动
 
-`go/third_party/go-linux` 是 goccy/go-linux v0.1.1 的完整 fork（Go replace 需要完整模块），实际改动的文件只有 10 个：
+基于 [goccy/go-linux v0.1.1](https://github.com/goccy/go-linux)，补丁提交在独立仓库 [dosgo/go-linux](https://github.com/dosgo/go-linux)（tag `v0.1.1-dosgo.1`），本仓库 `go/go.mod` 通过 `replace` 引用。改动 10 个文件：
 
 - `linux.go`：新增 `Config.BaseMounts`、`Config.RootDiskImage`
 - `container.go`：`enterRoot` 支持用 `/data/rootfs.img` 的 ext4 loop 作 overlay upper/work
