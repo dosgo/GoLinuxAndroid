@@ -209,6 +209,7 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 		return fmt.Errorf("linux machine already running")
 	}
 	lastNotice = ""
+	tuningNote := tuneHostThreads()
 	diskSizeGB := resolveRootDiskGB(diskGB)
 	if dataDir == "" {
 		return fmt.Errorf("dataDir is empty")
@@ -372,6 +373,14 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 	if err != nil {
 		cleanup()
 		return fmt.Errorf("boot linux: %w", err)
+	}
+
+	if tuningNote != "" {
+		if lastNotice != "" {
+			lastNotice = tuningNote + " · " + lastNotice
+		} else {
+			lastNotice = tuningNote
+		}
 	}
 
 	vm = m

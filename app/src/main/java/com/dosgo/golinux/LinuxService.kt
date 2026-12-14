@@ -260,7 +260,7 @@ class LinuxService : Service() {
         private const val CHANNEL_ID = "golinux"
         private const val NOTIFY_ID = 1001
         private const val SSH_LISTEN = "0.0.0.0:2222"
-        private const val SYNC_INTERVAL_MS = 3_000L
+        private const val SYNC_INTERVAL_MS = 5_000L
         private const val SETTINGS_PREFS = "golinux_settings"
         private const val KEY_MEMORY_MB = "memory_mb"
         private const val DEFAULT_MEMORY_MB = 1024
