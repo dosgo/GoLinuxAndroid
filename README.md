@@ -31,6 +31,16 @@ bash scripts/build-aar.sh
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+## go-linux 改动
+
+`go/third_party/go-linux` 是 goccy/go-linux v0.1.1 的完整 fork（Go replace 需要完整模块），实际改动的文件只有 10 个：
+
+- `linux.go`：新增 `Config.BaseMounts`、`Config.RootDiskImage`
+- `container.go`：`enterRoot` 支持用 `/data/rootfs.img` 的 ext4 loop 作 overlay upper/work
+- `mount.go`：每台机器共享一个 9p 服务（base mount 与 `/data` 共用 vsock 端口）
+- `internal/hostfs/dir.go`：宿主拒绝硬链接时退化为复制文件；创建后补 `chmod`（Android umask）
+- `internal/jit/exec_arm64.go`、`exec_arm64.s`、`exec_other.go`、`map_unix_arm64.go`、`race_off.go`、`race_on.go`：平台构建约束增加 `android`
+
 ## 性能对比
 
 同一台手机（2602BRT18C），用仓库根目录的 `bench.sh` 在各自 guest 内运行。
