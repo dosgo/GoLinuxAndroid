@@ -31,6 +31,19 @@ bash scripts/build-aar.sh
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+## 性能对比
+
+同一台手机（2602BRT18C），用仓库根目录的 `bench.sh` 在各自 guest 内运行。
+GoLinux：1 vCPU / 2GB / JIT；Podroid：4 vCPU / 4GB。
+
+| 项目 | GoLinux | Podroid QEMU TCG | Podroid AVF (KVM) |
+|---|---:|---:|---:|
+| dd 写 32MB | 30 ms | 150 ms | 50 ms |
+| dd 读 32MB | 10 ms | 60 ms | 10 ms |
+| sha256 32MB | 1360–1420 ms | 730–800 ms | 310–350 ms |
+| seq + sort 20 万行 | 9740 ms | 5150 ms | 500 ms |
+| sort 20 万行 | 6800–7100 ms | 3000–3780 ms | 370–380 ms |
+
 ## 说明
 
 - 首次启动和磁盘扩容需要联网
