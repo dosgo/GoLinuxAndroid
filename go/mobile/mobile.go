@@ -467,6 +467,41 @@ func EnsureSSH(listenAddr string) (string, error) {
 	return fmt.Sprintf("listening %s -> guest 22 | user %s password %s", sshPort.Addr().String(), sshUser, sshPassword), nil
 }
 
+// PrepareDisk creates or grows the shared ext4 root disk, configures sshd
+// inside it (openssh-server, root:golinux, host keys, sshd_config) and then
+// stops the helper machine. The QEMU backend boots the same rootfs.img after
+// this, so both backends share one disk image and disk size settings.
+func PrepareDisk(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB int64) (string, error) {
+	if err := StartWithOptions(dataDir, imagePath, allowNetwork, memoryMB, diskGB); err != nil {
+		return "", err
+	}
+	notice := TakeNotice()
+	mu.Lock()
+	if vm == nil {
+		mu.Unlock()
+		return notice, fmt.Errorf("linux machine is not running")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), execTimeout+5*time.Second)
+	res, err := vm.Exec(ctx, "sh", "-c", sshSetupScript)
+	cancel()
+	mu.Unlock()
+	closeErr := Close()
+	if err != nil {
+		return notice, fmt.Errorf("ssh setup: %w", err)
+	}
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(res.Stderr + "\n" + res.Stdout)
+		if msg == "" {
+			msg = fmt.Sprintf("exit code %d", res.ExitCode)
+		}
+		return notice, fmt.Errorf("ssh setup failed: %s", msg)
+	}
+	if closeErr != nil {
+		return notice, closeErr
+	}
+	return notice, nil
+}
+
 // IsRunning reports whether a machine is currently running.
 func IsRunning() bool {
 	mu.Lock()

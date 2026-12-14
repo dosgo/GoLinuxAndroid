@@ -48,10 +48,7 @@ func cpuListLabel(cpus []int) string {
 	return strings.Join(parts, ",")
 }
 
-// tuneHostThreads pins every thread of this process to the fastest CPU
-// cluster (big + prime cores) and raises their priority best-effort.
-// Returning "" means no tuning was applied.
-func tuneHostThreads() string {
+func applyHostTuning(taskDir string) string {
 	freqs := map[int]int{}
 	maxFreq := 0
 	for cpu := 0; cpu < 256; cpu++ {
@@ -85,7 +82,7 @@ func tuneHostThreads() string {
 	if len(chosen) == 0 {
 		return ""
 	}
-	entries, err := os.ReadDir("/proc/self/task")
+	entries, err := os.ReadDir(taskDir)
 	if err != nil {
 		return ""
 	}
@@ -116,4 +113,10 @@ func tuneHostThreads() string {
 		note += " · 优先级提高"
 	}
 	return note
+}
+
+// tuneHostThreads pins every thread of this process to the fastest CPU
+// cluster (big + prime cores) and raises their priority best-effort.
+func tuneHostThreads() string {
+	return applyHostTuning("/proc/self/task")
 }
