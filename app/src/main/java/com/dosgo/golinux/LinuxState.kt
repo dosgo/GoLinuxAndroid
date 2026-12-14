@@ -17,9 +17,6 @@ object LinuxState {
     @Volatile
     var sshReady: Boolean = false
 
-    @Volatile
-    var sshInfo: String = ""
-
     /** Guest RAM (MiB) of the current or most recent boot. */
     @Volatile
     var memoryMb: Int = 0
@@ -38,6 +35,5 @@ object LinuxState {
         status = "已停止"
         detail = detailText
         sshReady = false
-        sshInfo = ""
     }
 }

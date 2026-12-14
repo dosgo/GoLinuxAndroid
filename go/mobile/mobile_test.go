@@ -36,51 +36,17 @@ func TestResolveRootDiskGB(t *testing.T) {
 
 func TestBaseBootAndExec(t *testing.T) {
 	dir := t.TempDir()
-	if err := Start(filepath.Join(dir, "data"), "", "", false); err != nil {
+	if err := Start(filepath.Join(dir, "data"), "", false); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	defer Close()
 
-	out, err := Exec("uname -a && echo hello-mobile")
+	out, err := Exec("uname -a && echo hello-mobile && echo in-memory > /tmp/note.txt && echo on-host > /data/note.txt && cat /tmp/note.txt /data/note.txt")
 	if err != nil {
 		t.Fatalf("Exec: %v", err)
 	}
-	if !strings.Contains(out, "aarch64") || !strings.Contains(out, "hello-mobile") {
+	if !strings.Contains(out, "aarch64") || !strings.Contains(out, "hello-mobile") ||
+		!strings.Contains(out, "in-memory") || !strings.Contains(out, "on-host") {
 		t.Fatalf("unexpected output: %q", out)
-	}
-}
-
-func TestSnapshotPersistence(t *testing.T) {
-	dir := t.TempDir()
-	dataDir := filepath.Join(dir, "data")
-	snapPath := filepath.Join(dir, "vm.snap")
-
-	if err := Start(dataDir, "", "", false); err != nil {
-		t.Fatalf("first Start: %v", err)
-	}
-	out, err := Exec("echo in-memory > /tmp/note.txt && echo on-host > /data/note.txt && cat /tmp/note.txt /data/note.txt")
-	if err != nil {
-		t.Fatalf("write files: %v", err)
-	}
-	if !strings.Contains(out, "in-memory") || !strings.Contains(out, "on-host") {
-		t.Fatalf("unexpected write output: %q", out)
-	}
-	if err := SaveSnapshot(snapPath); err != nil {
-		t.Fatalf("SaveSnapshot: %v", err)
-	}
-	if err := Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-
-	if err := Start(dataDir, "", snapPath, false); err != nil {
-		t.Fatalf("restore Start: %v", err)
-	}
-	defer Close()
-	out, err = Exec("cat /tmp/note.txt /data/note.txt")
-	if err != nil {
-		t.Fatalf("read files: %v", err)
-	}
-	if !strings.Contains(out, "in-memory") || !strings.Contains(out, "on-host") {
-		t.Fatalf("persistence failed: %q", out)
 	}
 }

@@ -84,7 +84,6 @@ class LinuxService : Service() {
         LinuxState.status = "正在启动"
         LinuxState.detail = "准备 ext4 根盘并启动 Alpine…"
         LinuxState.sshReady = false
-        LinuxState.sshInfo = ""
         LinuxState.log(logLine("开始启动 Linux 虚拟机"))
         updateNotification("正在启动 Linux 虚拟机…")
 
@@ -99,7 +98,7 @@ class LinuxService : Service() {
                 LinuxState.memoryMb = memoryMb
                 LinuxState.detail = "正在启动内核与 ext4 根盘…（内存 ${memoryMb} MB，磁盘 ${diskGb} GB）"
                 Mobile.startWithOptions(
-                    dataDir.absolutePath, imageFile.absolutePath, "", true,
+                    dataDir.absolutePath, imageFile.absolutePath, true,
                     memoryMb.toLong(), diskGb.toLong(),
                 )
                 diskMode = Mobile.diskPersistent()
@@ -124,13 +123,11 @@ class LinuxService : Service() {
                 }
                 if (sshInfo.startsWith("SSH 启动失败")) {
                     LinuxState.sshReady = false
-                    LinuxState.sshInfo = sshInfo
                     LinuxState.detail = "启动 ${bootMs}ms · SSH 未启动"
                     LinuxState.log(logLine(sshInfo))
                     updateNotification("Linux 运行中 · SSH 未启动")
                 } else {
                     LinuxState.sshReady = true
-                    LinuxState.sshInfo = sshInfo
                     LinuxState.detail = "启动 ${bootMs}ms · ext4 持久化根盘" +
                         (if (notice.isNotEmpty()) " · $notice" else "") + " · SSH 已就绪"
                     LinuxState.log(logLine("SSH 已启动: $sshInfo"))

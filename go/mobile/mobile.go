@@ -132,15 +132,12 @@ func fileExists(path string) bool {
 	return err == nil && !st.IsDir()
 }
 
-// Start boots the Linux machine.
+// Start boots the Linux machine with default RAM (1 GiB) and root disk (2 GiB).
 //
 //	dataDir       host directory mounted at /data in the guest; already on flash
 //	imagePath     optional path to an OCI image saved by `golinux save`
 //	              (for example alpine.img). Empty boots the built-in base
 //	              busybox system.
-//	snapshotPath  optional snapshot written by SaveSnapshot. With an OCI image
-//	              on the ext4 root disk (the normal case) snapshots are not
-//	              used: the disk itself is persistent.
 //	allowNetwork  when true, lets the guest reach any host/IP (net.AllowAll);
 //	              when false the guest only has loopback.
 //
@@ -151,26 +148,20 @@ func fileExists(path string) bool {
 // on a normal Linux disk instead of depending on Android's app-storage rules.
 //
 // It returns an error if a machine is already running.
-func Start(dataDir, imagePath, snapshotPath string, allowNetwork bool) error {
-	return startMachine(dataDir, imagePath, snapshotPath, allowNetwork, 0, 0)
-}
-
-// StartWithMemory is Start with an explicit guest RAM size in MiB. Values
-// <= 0 use defaultGuestMemoryMB; smaller than minGuestMemoryMB or larger than
-// maxGuestMemoryMB are clamped. The size takes effect at boot only and is
-// independent of the persistent ext4 root disk (rootfs.img).
-func StartWithMemory(dataDir, imagePath, snapshotPath string, allowNetwork bool, memoryMB int64) error {
-	return startMachine(dataDir, imagePath, snapshotPath, allowNetwork, memoryMB, 0)
+func Start(dataDir, imagePath string, allowNetwork bool) error {
+	return startMachine(dataDir, imagePath, allowNetwork, 0, 0)
 }
 
 // StartWithOptions is Start with explicit guest RAM (MiB) and root disk size
-// (GiB). diskGB <= 0 means the default (2 GiB). For an existing rootfs.img the
-// disk can only grow: when diskGB asks for a larger size the host truncates
-// the image and the guest's ext4 file system is resized online during boot
-// (first time needs network for e2fsprogs). Smaller values never shrink the
-// disk. Use TakeNotice after Start to read what happened to the disk.
-func StartWithOptions(dataDir, imagePath, snapshotPath string, allowNetwork bool, memoryMB, diskGB int64) error {
-	return startMachine(dataDir, imagePath, snapshotPath, allowNetwork, memoryMB, diskGB)
+// (GiB). memoryMB <= 0 uses the default (1024 MiB), clamped to 512–3072.
+// diskGB <= 0 uses the default (2 GiB), clamped to 2–16. For an existing
+// rootfs.img the disk can only grow: when diskGB asks for a larger size the
+// host truncates the image and the guest's ext4 file system is grown offline
+// in a temporary machine during boot (first time needs network for
+// e2fsprogs-extra). Smaller values never shrink the disk. Use TakeNotice
+// after Start to read what happened to the disk.
+func StartWithOptions(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB int64) error {
+	return startMachine(dataDir, imagePath, allowNetwork, memoryMB, diskGB)
 }
 
 // resolveRootDiskGB clamps a requested root disk size in GiB.
@@ -211,7 +202,7 @@ func guestMemoryBytesFor(memoryMB int64) uint64 {
 	return uint64(memoryMB) << 20
 }
 
-func startMachine(dataDir, imagePath, snapshotPath string, allowNetwork bool, memoryMB, diskGB int64) error {
+func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB int64) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if vm != nil {
@@ -377,36 +368,10 @@ func startMachine(dataDir, imagePath, snapshotPath string, allowNetwork bool, me
 		useDiskRoot = true
 	}
 
-	var m *linux.Machine
-	if snapshotPath != "" && !useDiskRoot {
-		if _, statErr := os.Stat(snapshotPath); statErr == nil {
-			f, openErr := os.Open(snapshotPath)
-			if openErr != nil {
-				cleanup()
-				return fmt.Errorf("open snapshot: %w", openErr)
-			}
-			snap, readErr := linux.ReadSnapshot(f)
-			f.Close()
-			if readErr != nil {
-				cleanup()
-				return fmt.Errorf("read snapshot: %w", readErr)
-			}
-			m, err = linux.Restore(snap, cfg)
-			if err != nil {
-				cleanup()
-				return fmt.Errorf("restore snapshot: %w", err)
-			}
-		} else if !os.IsNotExist(statErr) {
-			cleanup()
-			return fmt.Errorf("stat snapshot: %w", statErr)
-		}
-	}
-	if m == nil {
-		m, err = linux.New(cfg)
-		if err != nil {
-			cleanup()
-			return fmt.Errorf("boot linux: %w", err)
-		}
+	m, err := linux.New(cfg)
+	if err != nil {
+		cleanup()
+		return fmt.Errorf("boot linux: %w", err)
 	}
 
 	vm = m
@@ -448,50 +413,8 @@ func Exec(command string) (string, error) {
 	return out, nil
 }
 
-// SaveSnapshot writes the running machine (all processes, in-memory root
-// changes and /tmp) to path. With an ext4 root disk the rootfs is already
-// persistent and snapshots cannot be restored, so it is a no-op.
-func SaveSnapshot(path string) error {
-	mu.Lock()
-	defer mu.Unlock()
-	if vm == nil {
-		return fmt.Errorf("linux machine is not running")
-	}
-	if diskRootMode {
-		return nil
-	}
-	if path == "" {
-		return fmt.Errorf("snapshot path is empty")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	snap, err := vm.Snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	if _, err := snap.WriteTo(f); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
 // DiskPersistent reports whether the running machine's root filesystem is the
-// persistent ext4 root disk (so snapshots are neither needed nor used).
+// persistent ext4 root disk.
 func DiskPersistent() bool {
 	mu.Lock()
 	defer mu.Unlock()
