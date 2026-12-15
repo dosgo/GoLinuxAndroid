@@ -227,7 +227,7 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 		Process: linux.ProcessConfig{
 			Env: []string{"TERM=xterm", "LANG=C.UTF-8"},
 		},
-		CPU: linux.CPUConfig{JIT: true},
+		CPU: linux.CPUConfig{JIT: linux.BasicBlockJIT},
 	}
 	if allowNetwork {
 		cfg.Network = linux.NetworkConfig{Allow: []*golinuxnet.AllowPolicy{golinuxnet.AllowAll()}}
