@@ -182,8 +182,6 @@ private data class UiState(
     val rootfsUsedMb: Double,
     val rootfsTotalGb: Double,
     val memoryMb: Int,
-    val backend: String,
-    val cpuCount: Int,
 )
 
 private const val PREFS_NAME = "golinux_settings"
@@ -193,14 +191,6 @@ private val MEMORY_OPTIONS_MB = listOf(1024, 2048, 3072)
 private const val KEY_DISK_GB = "disk_gb"
 private const val DEFAULT_DISK_GB = 2
 private val DISK_OPTIONS_GB = listOf(2, 4, 8, 16)
-private const val KEY_BACKEND = "backend"
-private const val DEFAULT_BACKEND = "golinux"
-private const val KEY_QEMU_CORES = "qemu_cores"
-private const val DEFAULT_QEMU_CORES = 4
-private val QEMU_CORE_OPTIONS = listOf(1, 2, 4)
-
-private fun backendName(backend: String): String =
-    if (backend == "qemu") "QEMU TCG" else "GoLinux"
 
 private fun currentDiskGb(rootfsTotalGb: Double): Int =
     if (rootfsTotalGb <= 0.0) 0 else Math.round(rootfsTotalGb).toInt()
@@ -211,16 +201,8 @@ private fun memoryLabel(mb: Int): String =
 private fun readUi(context: Context): UiState {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val prefMemoryMb = prefs.getInt(KEY_MEMORY_MB, DEFAULT_MEMORY_MB)
-    val prefBackend = prefs.getString(KEY_BACKEND, DEFAULT_BACKEND) ?: DEFAULT_BACKEND
-    val prefQemuCores = prefs.getInt(KEY_QEMU_CORES, DEFAULT_QEMU_CORES)
     val active = LinuxState.phase == "running" || LinuxState.phase == "starting"
     val effectiveMemoryMb = if (active && LinuxState.memoryMb > 0) LinuxState.memoryMb else prefMemoryMb
-    val effectiveBackend = if (active) LinuxState.backend else prefBackend
-    val effectiveCpus = if (effectiveBackend == "qemu") {
-        if (active && LinuxState.cpuCount > 0) LinuxState.cpuCount else prefQemuCores
-    } else {
-        1
-    }
     val rootfs = File(File(context.filesDir, "golinux"), "data/rootfs.img")
     var usedBytes = 0L
     var totalBytes = 0L
@@ -242,8 +224,6 @@ private fun readUi(context: Context): UiState {
         rootfsUsedMb = usedBytes / 1048576.0,
         rootfsTotalGb = totalBytes / 1073741824.0,
         memoryMb = effectiveMemoryMb,
-        backend = effectiveBackend,
-        cpuCount = effectiveCpus,
     )
 }
 
@@ -274,8 +254,6 @@ private fun GoLinuxApp() {
     var onboarded by remember { mutableStateOf(prefs.getBoolean("onboarded", false)) }
     var memoryPref by remember { mutableIntStateOf(prefs.getInt(KEY_MEMORY_MB, DEFAULT_MEMORY_MB)) }
     var diskPref by remember { mutableIntStateOf(prefs.getInt(KEY_DISK_GB, DEFAULT_DISK_GB)) }
-    var backendPref by remember { mutableStateOf(prefs.getString(KEY_BACKEND, DEFAULT_BACKEND) ?: DEFAULT_BACKEND) }
-    var qemuCoresPref by remember { mutableIntStateOf(prefs.getInt(KEY_QEMU_CORES, DEFAULT_QEMU_CORES)) }
     var tab by remember { mutableIntStateOf(0) }
     var ui by remember { mutableStateOf(readUi(context)) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -370,32 +348,6 @@ private fun GoLinuxApp() {
                                     context,
                                     if (running) "已保存为 ${memoryLabel(value)}，重启虚拟机后生效"
                                     else "内存已设为 ${memoryLabel(value)}",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            },
-                            backendPref = backendPref,
-                            onBackendChange = { value ->
-                                if (value != backendPref) {
-                                    backendPref = value
-                                    prefs.edit().putString(KEY_BACKEND, value).apply()
-                                    val running = ui.phase == "running" || ui.phase == "starting"
-                                    Toast.makeText(
-                                        context,
-                                        if (running) "后端已切换为 ${backendName(value)}，重启虚拟机后生效"
-                                        else "后端已切换为 ${backendName(value)}",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                            qemuCoresPref = qemuCoresPref,
-                            onQemuCoresChange = { value ->
-                                qemuCoresPref = value
-                                prefs.edit().putInt(KEY_QEMU_CORES, value).apply()
-                                val running = ui.phase == "running" || ui.phase == "starting"
-                                Toast.makeText(
-                                    context,
-                                    if (running) "QEMU 核心数已设为 ${value}，重启虚拟机后生效"
-                                    else "QEMU 核心数已设为 $value",
                                     Toast.LENGTH_SHORT,
                                 ).show()
                             },
@@ -505,7 +457,7 @@ private fun OnboardingScreen(
             StepCard(
                 number = 2,
                 title = "虚拟机配置",
-                description = "Alpine 3.22.8 · 内存可调 1–3 GB · 设置里可切换 GoLinux（单核 JIT，启动快）或 QEMU TCG（多核）后端。启动后在后台保持运行，切到其他 App 不会断。",
+                description = "Alpine 3.22.8 · 默认 1 GB 内存（设置里可调 1–3 GB，重启生效）· 1 vCPU · BasicBlockJIT 加速已开启。启动后在后台保持运行，切到其他 App 不会断。",
             )
             Spacer(Modifier.height(12.dp))
             StepCard(
@@ -839,14 +791,14 @@ private fun StatsRow(ui: UiState) {
             icon = Icons.Rounded.Memory,
             value = memoryLabel(ui.memoryMb),
             label = "内存",
-            sub = if (ui.backend == "qemu") "QEMU TCG" else "JIT 已开启",
+            sub = "JIT 已开启",
         )
         StatCard(
             modifier = Modifier.weight(1f),
             icon = Icons.Rounded.Speed,
-            value = "${ui.cpuCount} vCPU",
+            value = "1 vCPU",
             label = "处理器",
-            sub = if (ui.backend == "qemu") "多核" else "arm64",
+            sub = "arm64",
         )
     }
 }
@@ -1102,10 +1054,6 @@ private fun SettingsScreen(
     onMemoryChange: (Int) -> Unit,
     diskPref: Int,
     onDiskChange: (Int) -> Unit,
-    backendPref: String,
-    onBackendChange: (String) -> Unit,
-    qemuCoresPref: Int,
-    onQemuCoresChange: (Int) -> Unit,
     onCopyLogs: () -> Unit,
     onClearRootfs: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1164,51 +1112,6 @@ private fun SettingsScreen(
         }
 
         item {
-            SettingsCard(title = "虚拟机后端") {
-                BackendRow(
-                    title = "GoLinux",
-                    desc = "go-linux + JIT · 单 vCPU · 启动约 0.2 秒、磁盘 IO 快",
-                    value = "golinux",
-                    current = backendPref,
-                    onChange = onBackendChange,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                BackendRow(
-                    title = "QEMU TCG",
-                    desc = "QEMU 模拟 · 支持多核 · 兼容性好 · 启动约 10–20 秒",
-                    value = "qemu",
-                    current = backendPref,
-                    onChange = onBackendChange,
-                )
-                if (backendPref == "qemu") {
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "QEMU CPU 核心数",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    QEMU_CORE_OPTIONS.forEach { cores ->
-                        CoreRow("$cores 核", cores, qemuCoresPref, onQemuCoresChange)
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (running) {
-                        "当前运行中为 ${backendName(ui.backend)}，切换后端或核心数需先停止虚拟机再重新启动。"
-                    } else {
-                        "两个后端共用同一个 rootfs.img（已装软件和磁盘设置互通）。QEMU 首次启动会用 go-linux 快速准备/扩容根盘并配置 SSH，随后由 QEMU 启动。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 18.sp,
-                )
-            }
-        }
-
-        item {
             SettingsCard(title = "内存") {
                 MEMORY_OPTIONS_MB.forEachIndexed { index, mb ->
                     if (index > 0) {
@@ -1259,18 +1162,9 @@ private fun SettingsScreen(
         item {
             SettingsCard(title = "虚拟机") {
                 InfoRow("Linux 发行版", "Alpine 3.22.8")
-                InfoRow("后端", backendName(backendPref))
-                InfoRow(
-                    "内核",
-                    if (backendPref == "qemu") "Linux 7.3.0 aarch64（QEMU virt）"
-                    else "Linux 7.3.8 aarch64"
-                )
+                InfoRow("内核", "Linux 7.3.8 aarch64")
                 InfoRow("内存", if (running) memoryLabel(ui.memoryMb) else memoryLabel(memoryPref))
-                InfoRow(
-                    "处理器",
-                    if (backendPref == "qemu") "$qemuCoresPref vCPU · QEMU TCG"
-                    else "1 vCPU · JIT 已开启"
-                )
+                InfoRow("处理器", "1 vCPU · JIT 已开启")
                 InfoRow("根盘", if (ui.rootfsTotalGb > 0) "${String.format(Locale.US, "%.0f", ui.rootfsTotalGb)} GB ext4（rootfs.img）" else "${diskPref} GB ext4（首次启动创建）")
                 InfoRow("SSH", "启动后自动开启 · 端口 2222")
                 InfoRow("启动方式", "手动启动 · 前台服务保活")
@@ -1344,7 +1238,7 @@ private fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            "Alpine · ext4 持久根盘 · go-linux / QEMU TCG",
+                            "go-linux + Alpine · ext4 持久根盘 · JIT 已开启",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1409,57 +1303,6 @@ private fun DiskRow(label: String, valueGb: Int, currentGb: Int, minGb: Int, onC
             enabled = enabled,
             onClick = { onChange(valueGb) },
         )
-    }
-}
-
-@Composable
-private fun BackendRow(
-    title: String,
-    desc: String,
-    value: String,
-    current: String,
-    onChange: (String) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onChange(value) }
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                desc,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 17.sp,
-            )
-        }
-        RadioButton(selected = current == value, onClick = { onChange(value) })
-    }
-}
-
-@Composable
-private fun CoreRow(label: String, value: Int, current: Int, onChange: (Int) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onChange(value) }
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        RadioButton(selected = current == value, onClick = { onChange(value) })
     }
 }
 

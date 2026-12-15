@@ -21,14 +21,6 @@ object LinuxState {
     @Volatile
     var memoryMb: Int = 0
 
-    /** Active backend: "golinux" or "qemu". */
-    @Volatile
-    var backend: String = "golinux"
-
-    /** vCPU count of the running VM (1 for golinux, configured cores for qemu). */
-    @Volatile
-    var cpuCount: Int = 1
-
     val logLines = CopyOnWriteArrayList<String>()
 
     fun log(line: String) {

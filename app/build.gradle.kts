@@ -40,18 +40,6 @@ android {
     buildFeatures {
         compose = true
     }
-
-    androidResources {
-        noCompress += listOf("img", "vmlinuz-virt")
-    }
-
-    packaging {
-        jniLibs {
-            // QEMU is an ELF executable packaged as libqemu-system-aarch64.so;
-            // it must be extracted to nativeLibraryDir so ProcessBuilder can exec it.
-            useLegacyPackaging = true
-        }
-    }
 }
 
 dependencies {
