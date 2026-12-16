@@ -1,5 +1,7 @@
 github.com/dosgo/go-linux v0.1.2-dosgo.1 h1:IQTzm6FIe/4x1konTj770aKCdd8jVM3aS39PkcBPtvY=
 github.com/dosgo/go-linux v0.1.2-dosgo.1/go.mod h1:+bQKrtVB6TxjKWv7dPoRVnqSNuNAXO9MVSflI0bW0AM=
+github.com/dosgo/go-linux v0.1.2-dosgo.1.0.20261216083706-5c62ca309f23 h1:rPE78meSO+k3ctuzFfZiI7babzhlpsb0eZxuz9qVVV8=
+github.com/dosgo/go-linux v0.1.2-dosgo.1.0.20261216083706-5c62ca309f23/go.mod h1:+bQKrtVB6TxjKWv7dPoRVnqSNuNAXO9MVSflI0bW0AM=
 github.com/goccy/linuxwasm2go v0.2.0 h1:9BVP5aTSNv6sftb32OpuwI4lIBLqtzkwEHoQ2T+LhF8=
 github.com/goccy/linuxwasm2go v0.2.0/go.mod h1:zWUfv+mJ5rRb6ghj15dSuWJsJrL3ImO78Oxab91+VGg=
 golang.org/x/exp/shiny v0.0.0-20261206190424-7640f1e0f9bf/go.mod h1:PlFR9StaEp5crRgynMOICwNY6fDmY2YauAW8l0SqiTY=

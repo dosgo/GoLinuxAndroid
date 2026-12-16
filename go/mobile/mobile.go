@@ -149,7 +149,7 @@ func fileExists(path string) bool {
 //
 // It returns an error if a machine is already running.
 func Start(dataDir, imagePath string, allowNetwork bool) error {
-	return startMachine(dataDir, imagePath, allowNetwork, 0, 0)
+	return StartWithOptions(dataDir, imagePath, allowNetwork, 0, 0)
 }
 
 // StartWithOptions is Start with explicit guest RAM (MiB) and root disk size
@@ -161,7 +161,31 @@ func Start(dataDir, imagePath string, allowNetwork bool) error {
 // e2fsprogs-extra). Smaller values never shrink the disk. Use TakeNotice
 // after Start to read what happened to the disk.
 func StartWithOptions(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB int64) error {
-	return startMachine(dataDir, imagePath, allowNetwork, memoryMB, diskGB)
+	return StartWithCPUOptions(dataDir, imagePath, allowNetwork, memoryMB, diskGB, 2)
+}
+
+// StartWithCPUOptions starts a VM with 2, 4, or 6 guest CPUs.
+func StartWithCPUOptions(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB, cpuCount int64) error {
+	return StartWithJITOptions(dataDir, imagePath, allowNetwork, memoryMB, diskGB, cpuCount, linux.BasicBlockJIT.String())
+}
+
+// StartWithJITOptions starts a VM using RegionJIT or BasicBlockJIT.
+func StartWithJITOptions(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB, cpuCount int64, jitMode string) error {
+	switch cpuCount {
+	case 2, 4, 6:
+	default:
+		return fmt.Errorf("unsupported vCPU count %d", cpuCount)
+	}
+	var jit linux.JIT
+	switch jitMode {
+	case "RegionJIT":
+		jit = linux.RegionJIT
+	case "BasicBlockJIT":
+		jit = linux.BasicBlockJIT
+	default:
+		return fmt.Errorf("unsupported JIT mode %q", jitMode)
+	}
+	return startMachine(dataDir, imagePath, allowNetwork, memoryMB, diskGB, linux.CPUConfig{Count: int(cpuCount), JIT: jit})
 }
 
 // resolveRootDiskGB clamps a requested root disk size in GiB.
@@ -202,7 +226,7 @@ func guestMemoryBytesFor(memoryMB int64) uint64 {
 	return uint64(memoryMB) << 20
 }
 
-func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB int64) error {
+func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB int64, cpu linux.CPUConfig) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if vm != nil {
@@ -227,7 +251,7 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 		Process: linux.ProcessConfig{
 			Env: []string{"TERM=xterm", "LANG=C.UTF-8"},
 		},
-		CPU: linux.CPUConfig{JIT: linux.BasicBlockJIT},
+		CPU: cpu,
 	}
 	if allowNetwork {
 		cfg.Network = linux.NetworkConfig{Allow: []*golinuxnet.AllowPolicy{golinuxnet.AllowAll()}}

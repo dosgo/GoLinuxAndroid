@@ -19,8 +19,8 @@ import java.util.concurrent.Executors
 /**
  * Manual start/stop foreground service (Podroid style).
  *
- * ACTION_START boots the go-linux machine (ext4 root disk, BasicBlockJIT) and
- * automatically starts sshd + publishes guest 22 on phone 0.0.0.0:2222.
+ * ACTION_START boots the go-linux machine (ext4 root disk, SMP and the selected JIT) and
+ * automatically starts sshd + publishes guest 22 on phone 0.0.0.0:2224.
  * ACTION_STOP syncs and closes the VM. While running, the foreground
  * notification keeps the VM alive when the app goes to the background.
  */
@@ -72,7 +72,7 @@ class LinuxService : Service() {
                     busy = true
                     startMachine()
                 } else if (vmActive) {
-                    updateNotification("Linux 运行中 · SSH :2222")
+                    updateNotification("Linux 运行中 · SSH :2224")
                 }
             }
         }
@@ -80,6 +80,14 @@ class LinuxService : Service() {
     }
 
     private fun startMachine() {
+        val prefs = getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE)
+        val memoryMb = prefs.getInt(KEY_MEMORY_MB, DEFAULT_MEMORY_MB)
+        val diskGb = prefs.getInt(KEY_DISK_GB, DEFAULT_DISK_GB)
+        val cpuCount = prefs.guestCpuCount()
+        val jitMode = prefs.guestJit()
+        LinuxState.memoryMb = memoryMb
+        LinuxState.cpuCount = cpuCount
+        LinuxState.jitMode = jitMode
         LinuxState.phase = "starting"
         LinuxState.status = "正在启动"
         LinuxState.detail = "准备 ext4 根盘并启动 Alpine…"
@@ -92,14 +100,10 @@ class LinuxService : Service() {
             try {
                 ensureBundledImage()
                 if (Mobile.isRunning()) Mobile.close()
-                val prefs = getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE)
-                val memoryMb = prefs.getInt(KEY_MEMORY_MB, DEFAULT_MEMORY_MB)
-                val diskGb = prefs.getInt(KEY_DISK_GB, DEFAULT_DISK_GB)
-                LinuxState.memoryMb = memoryMb
                 LinuxState.detail = "正在启动内核与 ext4 根盘…（内存 ${memoryMb} MB，磁盘 ${diskGb} GB）"
-                Mobile.startWithOptions(
+                Mobile.startWithJITOptions(
                     dataDir.absolutePath, imageFile.absolutePath, true,
-                    memoryMb.toLong(), diskGb.toLong(),
+                    memoryMb.toLong(), diskGb.toLong(), cpuCount.toLong(), jitMode.label,
                 )
                 diskMode = Mobile.diskPersistent()
                 val notice = try {
@@ -112,7 +116,7 @@ class LinuxService : Service() {
                 LinuxState.status = "运行中"
                 LinuxState.detail = "启动 ${bootMs}ms · " + if (diskMode) "ext4 持久化根盘" else "内存根盘" +
                     if (notice.isNotEmpty()) " · $notice" else ""
-                LinuxState.log(logLine("Linux 已启动 (${bootMs}ms, 内存 ${memoryMb} MB, 磁盘 ${diskGb} GB)"))
+                LinuxState.log(logLine("Linux 已启动 (${bootMs}ms, $cpuCount vCPU, ${jitMode.label}, 内存 ${memoryMb} MB, 磁盘 ${diskGb} GB)"))
                 if (notice.isNotEmpty()) LinuxState.log(logLine(notice))
                 updateNotification("Linux 运行中 · 正在启动 SSH")
 
@@ -131,7 +135,7 @@ class LinuxService : Service() {
                     LinuxState.detail = "启动 ${bootMs}ms · ext4 持久化根盘" +
                         (if (notice.isNotEmpty()) " · $notice" else "") + " · SSH 已就绪"
                     LinuxState.log(logLine("SSH 已启动: $sshInfo"))
-                    updateNotification("Linux 运行中 · SSH :2222")
+                    updateNotification("Linux 运行中 · SSH :2224")
                 }
                 busy = false
                 vmActive = true
@@ -259,7 +263,7 @@ class LinuxService : Service() {
         const val ACTION_STOP = "com.dosgo.golinux.STOP"
         private const val CHANNEL_ID = "golinux"
         private const val NOTIFY_ID = 1001
-        private const val SSH_LISTEN = "0.0.0.0:2222"
+        private const val SSH_LISTEN = "0.0.0.0:2224"
         private const val SYNC_INTERVAL_MS = 5_000L
         private const val SETTINGS_PREFS = "golinux_settings"
         private const val KEY_MEMORY_MB = "memory_mb"

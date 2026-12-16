@@ -5,8 +5,9 @@
 ## 功能
 
 - Alpine Linux 3.22.8，真实内核，ext4 持久磁盘（2 / 4 / 8 / 16 GB，只能扩容）
-- 内存可选 1 / 2 / 3 GB，BasicBlockJIT 加速
-- 启动后自动开启 SSH（`root` / `golinux`，端口 2222）
+- 内存可选 1 / 2 / 3 GB，处理器可选 2 / 4 / 6 vCPU
+- 设置里选择 RegionJIT（默认）或 BasicBlockJIT，下次启动虚拟机时生效
+- 启动后自动开启 SSH（`root` / `golinux`，端口 2224）
 - 前台服务保活，切后台 SSH 不断
 - 首次引导、首页状态、设置页；主题跟随系统
 
@@ -14,7 +15,7 @@
 
 1. 安装并打开 App，完成首次引导
 2. 点击「启动虚拟机」
-3. 用 SSH 连接手机 2222 端口，用户 `root`，密码 `golinux`
+3. 用 SSH 连接手机 2224 端口，用户 `root`，密码 `golinux`
 
 ## 数据
 
@@ -25,6 +26,22 @@
 
 ## 构建
 
+仓库已包含 AAR，可直接执行 `./gradlew :app:assembleDebug`，Windows 使用 `gradlew.bat :app:assembleDebug`。
+
+需要重编 AAR 时，先在 Linux 或 WSL 中准备 unkernel 工具链，然后在项目根目录生成两个 JIT 共用的内核模块：
+
+```bash
+mkdir -p build/smp-kernel
+git clone https://github.com/dosgo/unkernel.git build/smp-kernel/unkernel
+git -C build/smp-kernel/unkernel checkout --detach b552cd324fcbf8dda8009bbbc42f97fe8ce855fb
+(cd build/smp-kernel/unkernel && kernel/build.sh smp)
+git clone https://github.com/dosgo/linux-wasm.git build/smp-kernel/linux-wasm
+git -C build/smp-kernel/linux-wasm checkout --detach d720de059dca89e66fa39db8af72f42cecbf293b
+make -C build/smp-kernel/linux-wasm smp-basicblock-bundle
+```
+
+在装有 Go、gomobile、Android SDK 和 NDK 的环境中设置 `ANDROID_HOME` 和 `ANDROID_NDK_HOME`，然后执行：
+
 ```bash
 bash scripts/build-aar.sh
 ./gradlew clean assembleDebug
@@ -33,7 +50,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## go-linux 改动
 
-基于上游 [goccy/go-linux](https://github.com/goccy/go-linux) 最新 `main`（`3d98a3e`，启用 `BasicBlockJIT`），补丁在正式 fork [dosgo/go-linux](https://github.com/dosgo/go-linux)（`main` `5d9041b`，tag `v0.1.2-dosgo.1`），本仓库 `go/go.mod` 通过 `replace` 引用：
+本仓库的 `go/go.mod` 固定了 [dosgo/go-linux](https://github.com/dosgo/go-linux) 的 SMP 提交。它在原有 Android 补丁上加入多 vCPU 和 JIT 选择。原 Android 补丁包括：
 
 - `linux.go`：新增 `Config.BaseMounts`、`Config.RootDiskImage`
 - `container.go`：`enterRoot` 支持用 `/data/rootfs.img` 的 ext4 loop（`commit=5`）作 overlay upper/work
@@ -44,7 +61,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## 性能对比
 
 同一台手机（2602BRT18C），用仓库根目录的 `bench.sh` 在各自 guest 内运行。
-GoLinux：1 vCPU / 2GB / BasicBlockJIT；Podroid：4 vCPU / 4GB。
+这是旧版的数据。GoLinux：1 vCPU / 2GB / BasicBlockJIT；Podroid：4 vCPU / 4GB。
 
 | 项目 | GoLinux BasicBlockJIT | Podroid QEMU TCG | Podroid AVF (KVM) |
 |---|---:|---:|---:|
@@ -57,5 +74,5 @@ GoLinux：1 vCPU / 2GB / BasicBlockJIT；Podroid：4 vCPU / 4GB。
 ## 说明
 
 - 首次启动和磁盘扩容需要联网
-- 单 vCPU，不支持多核；guest 内无法运行 Docker/Podman 容器网络
+- guest 内无法运行 Docker/Podman 容器网络
 - `root/golinux` 仅演示用，长期使用请改密码或密钥登录

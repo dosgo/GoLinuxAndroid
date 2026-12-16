@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -93,6 +94,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -182,6 +184,8 @@ private data class UiState(
     val rootfsUsedMb: Double,
     val rootfsTotalGb: Double,
     val memoryMb: Int,
+    val cpuCount: Int,
+    val jitMode: GuestJit,
 )
 
 private const val PREFS_NAME = "golinux_settings"
@@ -224,6 +228,8 @@ private fun readUi(context: Context): UiState {
         rootfsUsedMb = usedBytes / 1048576.0,
         rootfsTotalGb = totalBytes / 1073741824.0,
         memoryMb = effectiveMemoryMb,
+        cpuCount = if (active) LinuxState.cpuCount else prefs.guestCpuCount(),
+        jitMode = if (active) LinuxState.jitMode else prefs.guestJit(),
     )
 }
 
@@ -252,6 +258,8 @@ private fun GoLinuxApp() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
     var onboarded by remember { mutableStateOf(prefs.getBoolean("onboarded", false)) }
+    var cpuPref by remember { mutableIntStateOf(prefs.guestCpuCount()) }
+    var jitPref by remember { mutableStateOf(prefs.guestJit()) }
     var memoryPref by remember { mutableIntStateOf(prefs.getInt(KEY_MEMORY_MB, DEFAULT_MEMORY_MB)) }
     var diskPref by remember { mutableIntStateOf(prefs.getInt(KEY_DISK_GB, DEFAULT_DISK_GB)) }
     var tab by remember { mutableIntStateOf(0) }
@@ -339,6 +347,16 @@ private fun GoLinuxApp() {
                     } else {
                         SettingsScreen(
                             ui = ui,
+                            cpuPref = cpuPref,
+                            onCpuChange = { value ->
+                                cpuPref = value
+                                prefs.edit().putInt(KEY_CPU_COUNT, value).apply()
+                            },
+                            jitPref = jitPref,
+                            onJitChange = { value ->
+                                jitPref = value
+                                prefs.edit().putString(KEY_JIT_MODE, value.label).apply()
+                            },
                             memoryPref = memoryPref,
                             onMemoryChange = { value ->
                                 memoryPref = value
@@ -457,13 +475,13 @@ private fun OnboardingScreen(
             StepCard(
                 number = 2,
                 title = "虚拟机配置",
-                description = "Alpine 3.22.8 · 默认 1 GB 内存（设置里可调 1–3 GB，重启生效）· 1 vCPU · BasicBlockJIT 加速已开启。启动后在后台保持运行，切到其他 App 不会断。",
+                description = "Alpine 3.22.8 · 默认 1 GB 内存（设置里可调 1–3 GB，重启生效）· 2、4 或 6 vCPU · 设置里可选择 JIT。启动后在后台保持运行，切到其他 App 不会断。",
             )
             Spacer(Modifier.height(12.dp))
             StepCard(
                 number = 3,
                 title = "自动 SSH 远程",
-                description = "每次启动虚拟机都会自动拉起 sshd，并发布到手机 0.0.0.0:2222。默认账号 root，密码 golinux。",
+                description = "每次启动虚拟机都会自动拉起 sshd，并发布到手机 0.0.0.0:2224。默认账号 root，密码 golinux。",
             )
             Spacer(Modifier.height(26.dp))
             Button(
@@ -758,7 +776,7 @@ private fun HeroCard(ui: UiState, onStart: () -> Unit, onStop: () -> Unit) {
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    "启动后自动开启 SSH · 端口 2222",
+                    "启动后自动开启 SSH · 端口 2224",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -791,14 +809,14 @@ private fun StatsRow(ui: UiState) {
             icon = Icons.Rounded.Memory,
             value = memoryLabel(ui.memoryMb),
             label = "内存",
-            sub = "JIT 已开启",
+            sub = "内存配置",
         )
         StatCard(
             modifier = Modifier.weight(1f),
             icon = Icons.Rounded.Speed,
-            value = "1 vCPU",
+            value = "${ui.cpuCount} vCPU",
             label = "处理器",
-            sub = "arm64",
+            sub = ui.jitMode.label,
         )
     }
 }
@@ -891,7 +909,7 @@ private fun SshCard(ui: UiState, onCopy: (String, String) -> Unit) {
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        if (ui.sshReady) "sshd 已就绪 · 手机端口 2222" else "虚拟机启动后自动开启",
+                        if (ui.sshReady) "sshd 已就绪 · 手机端口 2224" else "虚拟机启动后自动开启",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (ui.sshReady) Color(0xFF2EAD5B) else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -908,9 +926,9 @@ private fun SshCard(ui: UiState, onCopy: (String, String) -> Unit) {
 
             if (ui.sshReady) {
                 Spacer(Modifier.height(14.dp))
-                CopyRow("USB 端口转发", "adb forward tcp:2222 tcp:2222", onCopy)
+                CopyRow("USB 端口转发", "adb forward tcp:2224 tcp:2224", onCopy)
                 Spacer(Modifier.height(10.dp))
-                CopyRow("SSH 登录", "ssh -p 2222 root@127.0.0.1", onCopy)
+                CopyRow("SSH 登录", "ssh -p 2224 root@127.0.0.1", onCopy)
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CredentialChip("用户 root", "root", onCopy, Modifier.weight(1f))
@@ -918,14 +936,14 @@ private fun SshCard(ui: UiState, onCopy: (String, String) -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "手机连接 WiFi 后也可直接：ssh -p 2222 root@<手机 IP>",
+                    "手机连接 WiFi 后也可直接：ssh -p 2224 root@<手机 IP>",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "启动虚拟机后会自动安装并拉起 sshd，发布 0.0.0.0:2222 → guest 22，无需手动操作。",
+                    "启动虚拟机后会自动安装并拉起 sshd，发布 0.0.0.0:2224 → guest 22，无需手动操作。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 20.sp,
@@ -1052,6 +1070,10 @@ private fun SettingsScreen(
     ui: UiState,
     memoryPref: Int,
     onMemoryChange: (Int) -> Unit,
+    cpuPref: Int,
+    onCpuChange: (Int) -> Unit,
+    jitPref: GuestJit,
+    onJitChange: (GuestJit) -> Unit,
     diskPref: Int,
     onDiskChange: (Int) -> Unit,
     onCopyLogs: () -> Unit,
@@ -1112,6 +1134,54 @@ private fun SettingsScreen(
         }
 
         item {
+            SettingsCard(title = "处理器") {
+                CPU_OPTIONS.forEach { count ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onCpuChange(count) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("$count vCPU", modifier = Modifier.weight(1f))
+                        RadioButton(selected = cpuPref == count, onClick = { onCpuChange(count) })
+                    }
+                }
+                Text(
+                    if (running && ui.cpuCount != cpuPref) "当前为 ${ui.cpuCount} vCPU，重启后使用 $cpuPref vCPU。"
+                    else "核数设置在启动时生效。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        item {
+            SettingsCard(title = "JIT") {
+                GuestJit.entries.forEach { mode ->
+                    val selected = jitPref == mode
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { onJitChange(mode) },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(mode.label, modifier = Modifier.weight(1f))
+                        RadioButton(selected = selected, onClick = null)
+                    }
+                }
+                Text(
+                    if (running && ui.jitMode != jitPref) {
+                        "当前为 ${ui.jitMode.label}，重启后使用 ${jitPref.label}。"
+                    } else {
+                        "JIT 设置在启动时生效。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        item {
             SettingsCard(title = "内存") {
                 MEMORY_OPTIONS_MB.forEachIndexed { index, mb ->
                     if (index > 0) {
@@ -1164,9 +1234,9 @@ private fun SettingsScreen(
                 InfoRow("Linux 发行版", "Alpine 3.22.8")
                 InfoRow("内核", "Linux 7.3.8 aarch64")
                 InfoRow("内存", if (running) memoryLabel(ui.memoryMb) else memoryLabel(memoryPref))
-                InfoRow("处理器", "1 vCPU · JIT 已开启")
+                InfoRow("处理器", "${if (running) ui.cpuCount else cpuPref} vCPU · ${if (running) ui.jitMode.label else jitPref.label}")
                 InfoRow("根盘", if (ui.rootfsTotalGb > 0) "${String.format(Locale.US, "%.0f", ui.rootfsTotalGb)} GB ext4（rootfs.img）" else "${diskPref} GB ext4（首次启动创建）")
-                InfoRow("SSH", "启动后自动开启 · 端口 2222")
+                InfoRow("SSH", "启动后自动开启 · 端口 2224")
                 InfoRow("启动方式", "手动启动 · 前台服务保活")
             }
         }
@@ -1233,12 +1303,12 @@ private fun SettingsScreen(
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text(
-                            "GoLinux 0.2",
+                            "GoLinux BasicBlock",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            "go-linux + Alpine · ext4 持久根盘 · JIT 已开启",
+                            "go-linux + Alpine · ext4 持久根盘",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
