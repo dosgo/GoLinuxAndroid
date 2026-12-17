@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.AtomicFile
 import com.dosgo.golinux.mobile.Mobile
 import java.io.File
 import java.text.SimpleDateFormat
@@ -56,7 +57,7 @@ class LinuxService : Service() {
         super.onCreate()
         rootDir = File(filesDir, "golinux").apply { mkdirs() }
         dataDir = File(rootDir, "data").apply { mkdirs() }
-        imageFile = File(rootDir, "alpine.img")
+        imageFile = File(rootDir, "alpine-e2fsprogs.img")
         createChannel()
     }
 
@@ -162,12 +163,16 @@ class LinuxService : Service() {
 
     private fun ensureBundledImage() {
         if (imageFile.exists() && imageFile.length() > 0) return
-        try {
-            assets.open("alpine.img").use { input ->
-                imageFile.outputStream().use { out -> input.copyTo(out) }
+        val image = AtomicFile(imageFile)
+        assets.open("alpine.img").use { input ->
+            val output = image.startWrite()
+            try {
+                input.copyTo(output)
+                image.finishWrite(output)
+            } catch (t: Throwable) {
+                image.failWrite(output)
+                throw t
             }
-        } catch (t: Throwable) {
-            LinuxState.log(logLine("读取 alpine.img 失败: ${t.message}"))
         }
     }
 

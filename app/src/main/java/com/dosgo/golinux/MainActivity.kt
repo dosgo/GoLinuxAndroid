@@ -499,7 +499,7 @@ private fun OnboardingScreen(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "首次启动需要联网创建根盘并安装 OpenSSH，约 20–40 秒。",
+                "首次启动会创建本地根盘。首次启用 SSH 需要联网安装 OpenSSH。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -703,7 +703,7 @@ private fun HeroCard(ui: UiState, onStart: () -> Unit, onStop: () -> Unit) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "首次启动需要联网创建 ext4 根盘并安装 sshd，请稍候…",
+                    "首次启动正在创建 ext4 根盘。首次启用 SSH 需要联网安装 OpenSSH。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1217,9 +1217,9 @@ private fun SettingsScreen(
                 Text(
                     when {
                         curDiskGb == 0 -> "首次启动会按所选大小创建 ext4 根盘（稀疏文件，按实际写入占用）。"
-                        running && diskPref > curDiskGb -> "当前根盘 ${curDiskGb} GB，已选择 ${diskPref} GB，重启虚拟机后扩容（首次需联网安装 e2fsprogs）。"
+                        running && diskPref > curDiskGb -> "当前根盘 ${curDiskGb} GB，已选择 ${diskPref} GB，重启虚拟机后扩容。"
                         running -> "当前根盘 ${curDiskGb} GB；扩容需要重启虚拟机，且只能扩不能缩。"
-                        diskPref > curDiskGb -> "下次启动时将把根盘从 ${curDiskGb} GB 扩容到 ${diskPref} GB（需联网，首次安装 e2fsprogs）。"
+                        diskPref > curDiskGb -> "下次启动时将把根盘从 ${curDiskGb} GB 扩容到 ${diskPref} GB。"
                         else -> "根盘已创建为 ${curDiskGb} GB；只能扩容，不能缩小。缩小需先清除根盘数据。"
                     },
                     style = MaterialTheme.typography.bodySmall,

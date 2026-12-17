@@ -73,6 +73,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 说明
 
-- 首次启动和磁盘扩容需要联网
+如需重建随 APK 打包的镜像，先运行 `scripts/make-alpine-image.sh`，再在装有 apk、erofs-utils 和 Python 3 的 Linux 环境中以 root 运行 `bash scripts/bundle-e2fsprogs.sh app/src/main/assets/alpine.img`。
+
+- 内置 e2fsprogs，创建和扩容根盘均可离线完成。首次启用 SSH 需要联网安装 OpenSSH
 - guest 内无法运行 Docker/Podman 容器网络
 - `root/golinux` 仅演示用，长期使用请改密码或密钥登录

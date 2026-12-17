@@ -80,11 +80,9 @@ pgrep -x sshd >/dev/null 2>&1 || /usr/sbin/sshd
 	// RAM, to create the ext4 image file that later boots use as the writable
 	// root overlay.
 	provisionRootDisk = `set -e
-if ! command -v apk >/dev/null 2>&1; then
-  echo "apk not found: an Alpine image with network is required to create the root disk" >&2
-  exit 1
+if ! command -v mkfs.ext4 >/dev/null 2>&1; then
+  apk add --no-cache e2fsprogs >/dev/null 2>&1 || apk add --no-cache e2fsprogs
 fi
-apk add --no-cache e2fsprogs >/dev/null 2>&1 || apk add --no-cache e2fsprogs
 rm -f /data/` + rootDiskName + `
 truncate -s ` + "{{SIZE}}" + ` /data/` + rootDiskName + `
 mkfs.ext4 -F -q -L ` + rootDiskLabel + ` /data/` + rootDiskName + `
@@ -95,9 +93,9 @@ sync
 	// real boot, while rootfs.img is not mounted, to grow its ext4 file system
 	// offline after the host truncated the image to a larger size. The guest's
 	// resize2fs cannot resize the mounted loop device online (Resource busy),
-	// so the resize is done here with e2fsprogs-extra from the network.
+	// so the resize is done here with the tools in the base image.
 	growRootDiskScript = `set -e
-if ! command -v resize2fs >/dev/null 2>&1; then
+if ! command -v resize2fs >/dev/null 2>&1 || ! command -v e2fsck >/dev/null 2>&1; then
   apk add --no-cache e2fsprogs e2fsprogs-extra >/dev/null 2>&1 || apk add --no-cache e2fsprogs e2fsprogs-extra
 fi
 [ -b /dev/loop0 ] || mknod /dev/loop0 b 7 0
@@ -157,8 +155,7 @@ func Start(dataDir, imagePath string, allowNetwork bool) error {
 // diskGB <= 0 uses the default (2 GiB), clamped to 2–16. For an existing
 // rootfs.img the disk can only grow: when diskGB asks for a larger size the
 // host truncates the image and the guest's ext4 file system is grown offline
-// in a temporary machine during boot (first time needs network for
-// e2fsprogs-extra). Smaller values never shrink the disk. Use TakeNotice
+// in a temporary machine during boot. Smaller values never shrink the disk. Use TakeNotice
 // after Start to read what happened to the disk.
 func StartWithOptions(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB int64) error {
 	return StartWithCPUOptions(dataDir, imagePath, allowNetwork, memoryMB, diskGB, 2)
@@ -302,8 +299,8 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 		diskPath := filepath.Join(dataDir, rootDiskName)
 		markerPath = filepath.Join(dataDir, growResizeMarker)
 		if !fileExists(diskPath) {
-			// First start: boot once with the RAM overlay to install e2fsprogs
-			// and format the ext4 image on /data (real host storage).
+			// First start: boot once with the RAM overlay to format the
+			// ext4 image on /data (real host storage).
 			pvm, bootErr := linux.New(cfg)
 			if bootErr != nil {
 				cleanup()

@@ -22,8 +22,8 @@ android {
         applicationId = "com.dosgo.golinux.smp.basic"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6-smp-jit-select"
+        versionCode = 8
+        versionName = "0.8-smp-jit-select"
         ndk {
             abiFilters += "arm64-v8a"
         }
