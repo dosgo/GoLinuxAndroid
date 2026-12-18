@@ -36,7 +36,7 @@ git clone https://github.com/dosgo/unkernel.git build/smp-kernel/unkernel
 git -C build/smp-kernel/unkernel checkout --detach b552cd324fcbf8dda8009bbbc42f97fe8ce855fb
 (cd build/smp-kernel/unkernel && kernel/build.sh smp)
 git clone https://github.com/dosgo/linux-wasm.git build/smp-kernel/linux-wasm
-git -C build/smp-kernel/linux-wasm checkout --detach d720de059dca89e66fa39db8af72f42cecbf293b
+git -C build/smp-kernel/linux-wasm checkout --detach 75c830f7d078e4de42da88bd9894f5c0a7d09d9e
 make -C build/smp-kernel/linux-wasm smp-basicblock-bundle
 ```
 
