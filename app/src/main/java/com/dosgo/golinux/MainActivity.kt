@@ -186,6 +186,8 @@ private data class UiState(
     val memoryMb: Int,
     val cpuCount: Int,
     val jitMode: GuestJit,
+    val distro: GuestDistro,
+    val ipAddress: String?,
 )
 
 private const val PREFS_NAME = "golinux_settings"
@@ -207,7 +209,8 @@ private fun readUi(context: Context): UiState {
     val prefMemoryMb = prefs.getInt(KEY_MEMORY_MB, DEFAULT_MEMORY_MB)
     val active = LinuxState.phase == "running" || LinuxState.phase == "starting"
     val effectiveMemoryMb = if (active && LinuxState.memoryMb > 0) LinuxState.memoryMb else prefMemoryMb
-    val rootfs = File(File(context.filesDir, "golinux"), "data/rootfs.img")
+    val distro = if (active) LinuxState.distro else prefs.guestDistro()
+    val rootfs = File(File(context.filesDir, "golinux"), "data/${distro.rootDisk}")
     var usedBytes = 0L
     var totalBytes = 0L
     if (rootfs.exists()) {
@@ -230,6 +233,8 @@ private fun readUi(context: Context): UiState {
         memoryMb = effectiveMemoryMb,
         cpuCount = if (active) LinuxState.cpuCount else prefs.guestCpuCount(),
         jitMode = if (active) LinuxState.jitMode else prefs.guestJit(),
+        distro = distro,
+        ipAddress = localIpv4(),
     )
 }
 
@@ -262,6 +267,7 @@ private fun GoLinuxApp() {
     var jitPref by remember { mutableStateOf(prefs.guestJit()) }
     var memoryPref by remember { mutableIntStateOf(prefs.getInt(KEY_MEMORY_MB, DEFAULT_MEMORY_MB)) }
     var diskPref by remember { mutableIntStateOf(prefs.getInt(KEY_DISK_GB, DEFAULT_DISK_GB)) }
+    var distroPref by remember { mutableStateOf(prefs.guestDistro()) }
     var tab by remember { mutableIntStateOf(0) }
     var ui by remember { mutableStateOf(readUi(context)) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -347,6 +353,18 @@ private fun GoLinuxApp() {
                     } else {
                         SettingsScreen(
                             ui = ui,
+                            distroPref = distroPref,
+                            onDistroChange = { value ->
+                                distroPref = value
+                                prefs.edit().putString(KEY_GUEST_DISTRO, value.id).apply()
+                                val running = ui.phase == "running" || ui.phase == "starting"
+                                Toast.makeText(
+                                    context,
+                                    if (running) "已选择 ${value.title}，重启虚拟机后生效"
+                                    else "系统镜像已设为 ${value.title}（${value.tag}）",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
                             cpuPref = cpuPref,
                             onCpuChange = { value ->
                                 cpuPref = value
@@ -391,9 +409,14 @@ private fun GoLinuxApp() {
                                 if (ui.phase == "running" || ui.phase == "starting") {
                                     Toast.makeText(context, "请先停止虚拟机", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    val rootfs = File(File(context.filesDir, "golinux"), "data/rootfs.img")
+                                    val distro = prefs.guestDistro()
+                                    val rootfs = File(File(context.filesDir, "golinux"), "data/${distro.rootDisk}")
+                                    val marker = File(rootfs.parentFile, distro.rootDisk + ".needresize")
                                     val deleted = if (rootfs.exists()) rootfs.delete() else true
-                                    LinuxState.log(timestamp() + if (deleted) "已清除根盘 rootfs.img" else "清除根盘失败")
+                                    marker.delete()
+                                    LinuxState.log(
+                                        timestamp() + if (deleted) "已清除根盘 ${distro.rootDisk}（${distro.title}）" else "清除根盘失败"
+                                    )
                                     Toast.makeText(
                                         context,
                                         if (deleted) "根盘已删除，下次启动会重新创建" else "删除失败",
@@ -453,7 +476,7 @@ private fun OnboardingScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "在 Android 上运行的 Alpine Linux 虚拟机\n真实内核 · ext4 持久根盘 · 自动 SSH",
+                "在 Android 上运行的 Linux 虚拟机（Alpine / Debian）\n真实内核 · ext4 持久根盘 · 自动 SSH",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -461,7 +484,7 @@ private fun OnboardingScreen(
             StepCard(
                 number = 1,
                 title = "持久化存储",
-                description = "首次启动会在 App 私有目录创建稀疏 ext4 镜像 rootfs.img，装包和系统改动直接写入手机闪存，实际按需占用；创建后只能扩容不能缩小。",
+                description = "首次启动会在 App 私有目录创建稀疏 ext4 镜像 rootfs.img（Debian 用 rootfs-debian.img），装包和系统改动直接写入手机闪存，实际按需占用；创建后只能扩容不能缩小。",
             ) {
                 Spacer(Modifier.height(8.dp))
                 DISK_OPTIONS_GB.forEachIndexed { index, gb ->
@@ -475,7 +498,7 @@ private fun OnboardingScreen(
             StepCard(
                 number = 2,
                 title = "虚拟机配置",
-                description = "Alpine 3.22.8 · 默认 1 GB 内存（设置里可调 1–3 GB，重启生效）· 2、4 或 6 vCPU · 设置里可选择 JIT。启动后在后台保持运行，切到其他 App 不会断。",
+                description = "Alpine 3.22.8（musl）或 Debian 13（glibc）· 默认 1 GB 内存（设置里可调 1–3 GB，重启生效）· 2、4 或 6 vCPU · 设置里可选择 JIT 和系统镜像。启动后在后台保持运行，切到其他 App 不会断。",
             )
             Spacer(Modifier.height(12.dp))
             StepCard(
@@ -607,7 +630,7 @@ private fun HomeHeader(phase: String) {
                 color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-                "Alpine Linux VM",
+                "Linux VM · Alpine / Debian",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -924,8 +947,20 @@ private fun SshCard(ui: UiState, onCopy: (String, String) -> Unit) {
                 }
             }
 
+            val ip = ui.ipAddress
+            Spacer(Modifier.height(12.dp))
+            if (ip != null) {
+                CopyRow("本机 IP", ip, onCopy)
+            } else {
+                Text(
+                    "本机 IP：未检测到 WiFi/局域网 IPv4（连接 WiFi 后显示）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             if (ui.sshReady) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 CopyRow("USB 端口转发", "adb forward tcp:2224 tcp:2224", onCopy)
                 Spacer(Modifier.height(10.dp))
                 CopyRow("SSH 登录", "ssh -p 2224 root@127.0.0.1", onCopy)
@@ -935,11 +970,15 @@ private fun SshCard(ui: UiState, onCopy: (String, String) -> Unit) {
                     CredentialChip("密码 golinux", "golinux", onCopy, Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    "手机连接 WiFi 后也可直接：ssh -p 2224 root@<手机 IP>",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (ip != null) {
+                    CopyRow("WiFi SSH 登录", "ssh -p 2224 root@$ip", onCopy)
+                } else {
+                    Text(
+                        "手机连接 WiFi 后也可直接：ssh -p 2224 root@<手机 IP>",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -1068,6 +1107,8 @@ private fun LogCard(logs: List<String>, onCopyLogs: () -> Unit) {
 @Composable
 private fun SettingsScreen(
     ui: UiState,
+    distroPref: GuestDistro,
+    onDistroChange: (GuestDistro) -> Unit,
     memoryPref: Int,
     onMemoryChange: (Int) -> Unit,
     cpuPref: Int,
@@ -1095,7 +1136,7 @@ private fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("清除根盘数据？") },
-            text = { Text("将删除 rootfs.img 及其中安装的所有软件和配置（/data 目录不受影响）。下次启动会重新创建一个空的 Alpine 根盘。") },
+            text = { Text("将删除 ${ui.distro.rootDisk}（${ui.distro.title}）及其中安装的所有软件和配置（/data 目录不受影响）。下次启动会重新创建一个空的根盘。") },
             confirmButton = {
                 TextButton(onClick = {
                     showClearDialog = false
@@ -1129,6 +1170,46 @@ private fun SettingsScreen(
                     "虚拟机配置与存储管理",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        item {
+            SettingsCard(title = "系统镜像") {
+                GuestDistro.entries.forEach { distro ->
+                    val selected = distroPref == distro
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { onDistroChange(distro) },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "${distro.title} · ${distro.tag}",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                distro.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        RadioButton(selected = selected, onClick = null)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (running && ui.distro != distroPref) {
+                        "当前为 ${ui.distro.title}，重启虚拟机后使用 ${distroPref.title}；两个发行版各自使用独立根盘（${ui.distro.rootDisk} / ${distroPref.rootDisk}）。"
+                    } else {
+                        "Alpine 使用 rootfs.img，Debian 使用 rootfs-debian.img，切换互不影响；需重启虚拟机生效。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp,
                 )
             }
         }
@@ -1231,11 +1312,11 @@ private fun SettingsScreen(
 
         item {
             SettingsCard(title = "虚拟机") {
-                InfoRow("Linux 发行版", "Alpine 3.22.8")
+                InfoRow("Linux 发行版", "${ui.distro.title}（${ui.distro.tag}）")
                 InfoRow("内核", "Linux 7.3.8 aarch64")
                 InfoRow("内存", if (running) memoryLabel(ui.memoryMb) else memoryLabel(memoryPref))
                 InfoRow("处理器", "${if (running) ui.cpuCount else cpuPref} vCPU · ${if (running) ui.jitMode.label else jitPref.label}")
-                InfoRow("根盘", if (ui.rootfsTotalGb > 0) "${String.format(Locale.US, "%.0f", ui.rootfsTotalGb)} GB ext4（rootfs.img）" else "${diskPref} GB ext4（首次启动创建）")
+                InfoRow("根盘", if (ui.rootfsTotalGb > 0) "${String.format(Locale.US, "%.0f", ui.rootfsTotalGb)} GB ext4（${ui.distro.rootDisk}）" else "${diskPref} GB ext4（首次启动创建）")
                 InfoRow("SSH", "启动后自动开启 · 端口 2224")
                 InfoRow("启动方式", "手动启动 · 前台服务保活")
             }
@@ -1308,7 +1389,7 @@ private fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            "go-linux + Alpine · ext4 持久根盘",
+                            "go-linux · Alpine / Debian · ext4 持久根盘",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

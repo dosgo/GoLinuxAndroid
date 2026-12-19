@@ -37,22 +37,25 @@ const (
 	minRootDiskGB     = 2
 	maxRootDiskGB     = 16
 
-	rootDiskName    = "rootfs.img"
 	rootDiskLabel   = "golinux"
 	rootHostBaseDir = "/run/go-linux/hostdisk"
 
-	// growResizeMarker is written next to rootfs.img when the disk was enlarged
-	// on the host but the guest's ext4 file system has not been resized yet
-	// (for example because the resize needed network access and failed).
-	growResizeMarker = "rootfs.img.needresize"
+	// defaultRootDiskName is the root disk of the bundled Alpine image.
+	// Other base images get a disk of their own (see rootDiskNameFor), so
+	// switching base images keeps each distribution's root disk intact.
+	defaultRootDiskName = "rootfs.img"
 
 	sshSetupScript = `set -e
-if ! command -v apk >/dev/null 2>&1; then
-  echo "apk not found: SSH requires the bundled alpine.img" >&2
-  exit 1
-fi
 if [ ! -x /usr/sbin/sshd ]; then
-  apk add --no-cache openssh-server >/dev/null 2>&1 || apk add --no-cache openssh-server
+  if command -v apk >/dev/null 2>&1; then
+    apk add --no-cache openssh-server >/dev/null 2>&1 || apk add --no-cache openssh-server
+  elif command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server
+  else
+    echo "openssh-server is missing and the guest has no apk or apt-get" >&2
+    exit 1
+  fi
 fi
 if ! grep -q '^sshd:' /etc/passwd; then
   echo 'sshd:x:74:74:Privilege-separated SSH:/var/empty:/sbin/nologin' >> /etc/passwd
@@ -67,40 +70,65 @@ PermitRootLogin yes
 PasswordAuthentication yes
 PermitEmptyPasswords no
 UseDNS no
+Subsystem sftp internal-sftp
 EOF
-echo 'root:golinux' | chpasswd >/dev/null 2>&1 || true
-if ! pgrep -x sshd >/dev/null 2>&1; then
-  /usr/sbin/sshd
+if [ -f /etc/pam.d/sshd ]; then
+  echo 'UsePAM yes' >> /etc/ssh/sshd_config
 fi
+echo 'root:golinux' | chpasswd >/dev/null 2>&1 || true
+is_running() {
+  for p in /proc/[0-9]*; do
+    [ "$(cat "$p/comm" 2>/dev/null)" = sshd ] && return 0
+  done
+  return 1
+}
+is_running || /usr/sbin/sshd
 sleep 1
-pgrep -x sshd >/dev/null 2>&1 || /usr/sbin/sshd
+is_running || /usr/sbin/sshd
 `
 
-	// provisionRootDisk runs on the first boot, while the overlay is still in
-	// RAM, to create the ext4 image file that later boots use as the writable
-	// root overlay.
-	provisionRootDisk = `set -e
+	// provisionRootDiskTemplate runs on the first boot, while the overlay is
+	// still in RAM, to create the ext4 image file that later boots use as the
+	// writable root overlay.
+	provisionRootDiskTemplate = `set -e
 if ! command -v mkfs.ext4 >/dev/null 2>&1; then
-  apk add --no-cache e2fsprogs >/dev/null 2>&1 || apk add --no-cache e2fsprogs
+  if command -v apk >/dev/null 2>&1; then
+    apk add --no-cache e2fsprogs >/dev/null 2>&1 || apk add --no-cache e2fsprogs
+  elif command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends e2fsprogs
+  else
+    echo "mkfs.ext4 is missing and the guest has no apk or apt-get" >&2
+    exit 1
+  fi
 fi
-rm -f /data/` + rootDiskName + `
-truncate -s ` + "{{SIZE}}" + ` /data/` + rootDiskName + `
-mkfs.ext4 -F -q -L ` + rootDiskLabel + ` /data/` + rootDiskName + `
+rm -f /data/{{DISK}}
+truncate -s {{SIZE}} /data/{{DISK}}
+mkfs.ext4 -F -q -L ` + rootDiskLabel + ` /data/{{DISK}}
 sync
 `
 
-	// growRootDiskScript runs in a temporary RAM-overlay machine before the
-	// real boot, while rootfs.img is not mounted, to grow its ext4 file system
-	// offline after the host truncated the image to a larger size. The guest's
-	// resize2fs cannot resize the mounted loop device online (Resource busy),
-	// so the resize is done here with the tools in the base image.
-	growRootDiskScript = `set -e
+	// growRootDiskTemplate runs in a temporary RAM-overlay machine before the
+	// real boot, while the root disk is not mounted, to grow its ext4 file
+	// system offline after the host truncated the image to a larger size. The
+	// guest's resize2fs cannot resize the mounted loop device online
+	// (Resource busy), so the resize is done here with the tools in the base
+	// image.
+	growRootDiskTemplate = `set -e
 if ! command -v resize2fs >/dev/null 2>&1 || ! command -v e2fsck >/dev/null 2>&1; then
-  apk add --no-cache e2fsprogs e2fsprogs-extra >/dev/null 2>&1 || apk add --no-cache e2fsprogs e2fsprogs-extra
+  if command -v apk >/dev/null 2>&1; then
+    apk add --no-cache e2fsprogs e2fsprogs-extra >/dev/null 2>&1 || apk add --no-cache e2fsprogs e2fsprogs-extra
+  elif command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends e2fsprogs
+  else
+    echo "resize2fs is missing and the guest has no apk or apt-get" >&2
+    exit 1
+  fi
 fi
 [ -b /dev/loop0 ] || mknod /dev/loop0 b 7 0
 losetup -d /dev/loop0 2>/dev/null || true
-losetup /dev/loop0 /data/` + rootDiskName + `
+losetup /dev/loop0 /data/{{DISK}}
 e2fsck -f -y /dev/loop0 >/dev/null 2>&1 || true
 resize2fs /dev/loop0
 losetup -d /dev/loop0
@@ -119,10 +147,29 @@ var (
 	lastNotice   string
 )
 
-const rootDiskPlaceholder = "{{SIZE}}"
+// rootDiskNameFor returns the root disk file name used with the base image
+// file at imagePath. The bundled Alpine image keeps the historic rootfs.img;
+// other images get a disk of their own so switching base images preserves
+// each distribution's installed software.
+func rootDiskNameFor(imagePath string) string {
+	base := strings.ToLower(filepath.Base(imagePath))
+	if i := strings.IndexByte(base, '.'); i > 0 {
+		base = base[:i]
+	}
+	base = strings.TrimSuffix(base, "-e2fsprogs")
+	if base == "" || strings.HasPrefix(base, "alpine") {
+		return defaultRootDiskName
+	}
+	return "rootfs-" + base + ".img"
+}
 
-func provisionRootDiskScript(diskGB int64) string {
-	return strings.ReplaceAll(provisionRootDisk, rootDiskPlaceholder, fmt.Sprintf("%dG", diskGB))
+func provisionRootDiskScript(diskName string, diskGB int64) string {
+	s := strings.ReplaceAll(provisionRootDiskTemplate, "{{DISK}}", diskName)
+	return strings.ReplaceAll(s, "{{SIZE}}", fmt.Sprintf("%dG", diskGB))
+}
+
+func growRootDiskScriptFor(diskName string) string {
+	return strings.ReplaceAll(growRootDiskTemplate, "{{DISK}}", diskName)
 }
 
 func fileExists(path string) bool {
@@ -295,9 +342,11 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 
 	useDiskRoot := false
 	markerPath := ""
+	diskName := defaultRootDiskName
 	if cfg.Image != nil {
-		diskPath := filepath.Join(dataDir, rootDiskName)
-		markerPath = filepath.Join(dataDir, growResizeMarker)
+		diskName = rootDiskNameFor(imagePath)
+		diskPath := filepath.Join(dataDir, diskName)
+		markerPath = diskPath + ".needresize"
 		if !fileExists(diskPath) {
 			// First start: boot once with the RAM overlay to format the
 			// ext4 image on /data (real host storage).
@@ -307,7 +356,7 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 				return fmt.Errorf("provision boot: %w", bootErr)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), execTimeout+5*time.Second)
-			res, execErr := pvm.Exec(ctx, "sh", "-c", provisionRootDiskScript(diskSizeGB))
+			res, execErr := pvm.Exec(ctx, "sh", "-c", provisionRootDiskScript(diskName, diskSizeGB))
 			cancel()
 			closeErr := pvm.Close()
 			if execErr != nil {
@@ -354,7 +403,7 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 					return fmt.Errorf("resize boot: %w", bootErr)
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), execTimeout+5*time.Second)
-				res, execErr := rvm.Exec(ctx, "sh", "-c", growRootDiskScript)
+				res, execErr := rvm.Exec(ctx, "sh", "-c", growRootDiskScriptFor(diskName))
 				cancel()
 				closeErr := rvm.Close()
 				if execErr != nil || res.ExitCode != 0 {
@@ -386,7 +435,7 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 		}
 		openedBase = append(openedBase, baseHost)
 		cfg.BaseMounts = []linux.Mount{{Path: rootHostBaseDir, FS: baseHost}}
-		cfg.RootDiskImage = rootDiskName
+		cfg.RootDiskImage = diskName
 		useDiskRoot = true
 	}
 
@@ -451,9 +500,9 @@ func DiskPersistent() bool {
 	return diskRootMode && vm != nil
 }
 
-// EnsureSSH installs openssh-server inside an Alpine guest if needed, sets
-// root's password to "golinux", enables password login for root, starts
-// sshd, and publishes guest 127.0.0.1:22 on the host at listenAddr
+// EnsureSSH installs openssh-server inside the guest if needed (with apk or
+// apt-get), sets root's password to "golinux", enables password login for
+// root, starts sshd, and publishes guest 127.0.0.1:22 on the host at listenAddr
 // (default "0.0.0.0:2222"). It is idempotent and safe to call after every
 // boot/restore. It returns a human-readable connection summary.
 func EnsureSSH(listenAddr string) (string, error) {

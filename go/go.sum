@@ -17,3 +17,5 @@ golang.org/x/tools v0.54.0 h1:tT+OZzQ57B3lzu8qJEP7Wuw9EENlPGHJp/r5wQk2JYY=
 golang.org/x/tools v0.54.0/go.mod h1:yM00D0osYal/XCryfZXls84vNTsvWhi1iUF433evBo8=
 golang.org/x/tools/go/expect v0.1.1-deprecated/go.mod h1:eihoPOH+FgIqa3FpoTwguz/bVUSGBlGQU67vpBeOrBY=
 golang.org/x/tools/go/packages/packagestest v0.1.1-deprecated/go.mod h1:RVAQXBGNv1ib0J382/DPCRS/BPnsGebyM1Gj5VSDpG8=
+github.com/dosgo/go-linux v0.1.2-dosgo.1.0.20261218185418-a727e327ae65 h1:qcUOthYCIoJNm8Uy9/fDKE+MHqry776Q6bIBc1Cn68I=
+github.com/dosgo/go-linux v0.1.2-dosgo.1.0.20261218185418-a727e327ae65/go.mod h1:+bQKrtVB6TxjKWv7dPoRVnqSNuNAXO9MVSflI0bW0AM=

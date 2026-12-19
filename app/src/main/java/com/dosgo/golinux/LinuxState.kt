@@ -5,6 +5,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 internal const val KEY_CPU_COUNT = "cpu_count"
 internal const val KEY_JIT_MODE = "jit_mode"
+internal const val KEY_GUEST_DISTRO = "guest_distro"
 
 internal enum class GuestJit(val label: String) {
     REGION("RegionJIT"),
@@ -19,6 +20,45 @@ internal val CPU_OPTIONS = listOf(2, 4, 6)
 
 internal fun SharedPreferences.guestCpuCount(): Int =
     getInt(KEY_CPU_COUNT, 2).takeIf { it in CPU_OPTIONS } ?: 2
+
+/**
+ * Base distribution image bundled in the APK. Each distribution uses its own
+ * ext4 root disk file (and its own image file), so switching keeps both the
+ * Alpine and the glibc root disks intact.
+ */
+internal enum class GuestDistro(
+    val id: String,
+    val title: String,
+    val tag: String,
+    val summary: String,
+    val asset: String,
+    val imageFile: String,
+    val rootDisk: String,
+) {
+    ALPINE(
+        id = "alpine",
+        title = "Alpine 3.22.8",
+        tag = "musl",
+        summary = "musl libc · 体积最小（默认）",
+        asset = "alpine.img",
+        imageFile = "alpine-e2fsprogs.img",
+        rootDisk = "rootfs.img",
+    ),
+    DEBIAN(
+        id = "debian",
+        title = "Debian 13",
+        tag = "glibc",
+        summary = "glibc 2.41 · 直接运行官方 glibc 程序（如 code-server）",
+        asset = "debian.img.gz",
+        imageFile = "debian-e2fsprogs.img",
+        rootDisk = "rootfs-debian.img",
+    ),
+}
+
+internal fun SharedPreferences.guestDistro(): GuestDistro {
+    val saved = getString(KEY_GUEST_DISTRO, null)
+    return GuestDistro.entries.firstOrNull { it.id == saved } ?: GuestDistro.ALPINE
+}
 
 /** Process-wide state shared by LinuxService and the Compose UI. */
 object LinuxState {
@@ -44,6 +84,9 @@ object LinuxState {
 
     @Volatile
     internal var jitMode: GuestJit = GuestJit.REGION
+
+    @Volatile
+    internal var distro: GuestDistro = GuestDistro.ALPINE
 
     val logLines = CopyOnWriteArrayList<String>()
 

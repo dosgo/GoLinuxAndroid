@@ -1,10 +1,11 @@
 # GoLinuxAndroid
 
-在 Android 上运行的 Alpine Linux 虚拟机，基于 [goccy/go-linux](https://github.com/goccy/go-linux)，无需 root。只做 Android / arm64。
+在 Android 上运行的 Linux 虚拟机（Alpine / Debian），基于 [goccy/go-linux](https://github.com/goccy/go-linux)，无需 root。只做 Android / arm64。
 
 ## 功能
 
-- Alpine Linux 3.22.8，真实内核，ext4 持久磁盘（2 / 4 / 8 / 16 GB，只能扩容）
+- 系统镜像可选 Alpine 3.22.8（musl，默认，体积最小）或 Debian 13 trixie-slim（glibc 2.41，可直接运行官方 glibc 二进制，如 code-server）
+- 真实内核，ext4 持久磁盘（2 / 4 / 8 / 16 GB，只能扩容），两个发行版各自使用独立根盘
 - 内存可选 1 / 2 / 3 GB，处理器可选 2 / 4 / 6 vCPU
 - 设置里选择 RegionJIT（默认）或 BasicBlockJIT，下次启动虚拟机时生效
 - 启动后自动开启 SSH（`root` / `golinux`，端口 2224）
@@ -19,7 +20,7 @@
 
 ## 数据
 
-- 系统盘、已装软件：保存在 `rootfs.img`，重启保留
+- 系统盘、已装软件：Alpine 保存在 `rootfs.img`，Debian 保存在 `rootfs-debian.img`，重启保留，切换镜像互不影响
 - `/data`：共享目录，重启保留
 - `/tmp` 和运行中的进程：重启不保留
 - 卸载 App 会删除全部数据
@@ -73,8 +74,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 说明
 
-如需重建随 APK 打包的镜像，先运行 `scripts/make-alpine-image.sh`，再在装有 apk、erofs-utils 和 Python 3 的 Linux 环境中以 root 运行 `bash scripts/bundle-e2fsprogs.sh app/src/main/assets/alpine.img`。
+如需重建随 APK 打包的镜像：
 
-- 内置 e2fsprogs，创建和扩容根盘均可离线完成。首次启用 SSH 需要联网安装 OpenSSH
+- Alpine：先运行 `scripts/make-alpine-image.sh`，再在装有 apk、erofs-utils 和 Python 3 的 Linux 环境中以 root 运行 `bash scripts/bundle-e2fsprogs.sh app/src/main/assets/alpine.img`。
+- Debian（glibc）：先运行 `scripts/make-debian-image.sh`，再在装有 qemu-user-static、erofs-utils 和 Python 3 的 Linux/WSL 环境中以 root 运行 `bash scripts/bundle-debian-packages.sh app/src/main/assets/debian.img`（预装 OpenSSH、e2fsprogs、ca-certificates，apt 源指向清华镜像）；脚本最后会生成 `app/src/main/assets/debian.img.gz`（APK 首次启动时解压成 `debian-e2fsprogs.img`）。
+
+- Alpine 内置 e2fsprogs，创建和扩容根盘均可离线完成；首次启用 SSH 需要联网安装 OpenSSH
+- Debian 镜像已预装 OpenSSH 和 e2fsprogs，首次启动无需联网
 - guest 内无法运行 Docker/Podman 容器网络
 - `root/golinux` 仅演示用，长期使用请改密码或密钥登录

@@ -12,6 +12,7 @@ import android.os.Looper
 import android.util.AtomicFile
 import com.dosgo.golinux.mobile.Mobile
 import java.io.File
+import java.util.zip.GZIPInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -57,7 +58,6 @@ class LinuxService : Service() {
         super.onCreate()
         rootDir = File(filesDir, "golinux").apply { mkdirs() }
         dataDir = File(rootDir, "data").apply { mkdirs() }
-        imageFile = File(rootDir, "alpine-e2fsprogs.img")
         createChannel()
     }
 
@@ -73,7 +73,7 @@ class LinuxService : Service() {
                     busy = true
                     startMachine()
                 } else if (vmActive) {
-                    updateNotification("Linux 运行中 · SSH :2224")
+                    updateNotification(runningNotification())
                 }
             }
         }
@@ -86,20 +86,23 @@ class LinuxService : Service() {
         val diskGb = prefs.getInt(KEY_DISK_GB, DEFAULT_DISK_GB)
         val cpuCount = prefs.guestCpuCount()
         val jitMode = prefs.guestJit()
+        val distro = prefs.guestDistro()
+        imageFile = File(rootDir, distro.imageFile)
         LinuxState.memoryMb = memoryMb
         LinuxState.cpuCount = cpuCount
         LinuxState.jitMode = jitMode
+        LinuxState.distro = distro
         LinuxState.phase = "starting"
         LinuxState.status = "正在启动"
-        LinuxState.detail = "准备 ext4 根盘并启动 Alpine…"
+        LinuxState.detail = "准备 ext4 根盘并启动 ${distro.title}…"
         LinuxState.sshReady = false
-        LinuxState.log(logLine("开始启动 Linux 虚拟机"))
+        LinuxState.log(logLine("开始启动 Linux 虚拟机（${distro.title}）"))
         updateNotification("正在启动 Linux 虚拟机…")
 
         worker.execute {
             val t0 = System.currentTimeMillis()
             try {
-                ensureBundledImage()
+                ensureBundledImage(distro)
                 if (Mobile.isRunning()) Mobile.close()
                 LinuxState.detail = "正在启动内核与 ext4 根盘…（内存 ${memoryMb} MB，磁盘 ${diskGb} GB）"
                 Mobile.startWithJITOptions(
@@ -115,9 +118,9 @@ class LinuxService : Service() {
                 val bootMs = System.currentTimeMillis() - t0
                 LinuxState.phase = "running"
                 LinuxState.status = "运行中"
-                LinuxState.detail = "启动 ${bootMs}ms · " + if (diskMode) "ext4 持久化根盘" else "内存根盘" +
+                LinuxState.detail = "启动 ${bootMs}ms · ${distro.title} · " + if (diskMode) "ext4 持久化根盘" else "内存根盘" +
                     if (notice.isNotEmpty()) " · $notice" else ""
-                LinuxState.log(logLine("Linux 已启动 (${bootMs}ms, $cpuCount vCPU, ${jitMode.label}, 内存 ${memoryMb} MB, 磁盘 ${diskGb} GB)"))
+                LinuxState.log(logLine("Linux 已启动 (${bootMs}ms, $cpuCount vCPU, ${jitMode.label}, 内存 ${memoryMb} MB, 磁盘 ${diskGb} GB, ${distro.title})"))
                 if (notice.isNotEmpty()) LinuxState.log(logLine(notice))
                 updateNotification("Linux 运行中 · 正在启动 SSH")
 
@@ -136,7 +139,7 @@ class LinuxService : Service() {
                     LinuxState.detail = "启动 ${bootMs}ms · ext4 持久化根盘" +
                         (if (notice.isNotEmpty()) " · $notice" else "") + " · SSH 已就绪"
                     LinuxState.log(logLine("SSH 已启动: $sshInfo"))
-                    updateNotification("Linux 运行中 · SSH :2224")
+                    updateNotification(runningNotification())
                 }
                 busy = false
                 vmActive = true
@@ -161,13 +164,23 @@ class LinuxService : Service() {
         }
     }
 
-    private fun ensureBundledImage() {
+    private fun ensureBundledImage(distro: GuestDistro) {
         if (imageFile.exists() && imageFile.length() > 0) return
         val image = AtomicFile(imageFile)
-        assets.open("alpine.img").use { input ->
+        // debian.img.gz is stored compressed in git; AGP inflates .gz assets
+        // during merge, so the APK usually carries it as debian.img already.
+        val available = assets.list("")?.toHashSet() ?: HashSet()
+        val assetName = when {
+            distro.asset in available -> distro.asset
+            distro.asset.endsWith(".gz") && distro.asset.removeSuffix(".gz") in available -> distro.asset.removeSuffix(".gz")
+            else -> distro.asset
+        }
+        val raw = assets.open(assetName)
+        val input = if (assetName.endsWith(".gz")) GZIPInputStream(raw) else raw
+        input.use { stream ->
             val output = image.startWrite()
             try {
-                input.copyTo(output)
+                stream.copyTo(output)
                 image.finishWrite(output)
             } catch (t: Throwable) {
                 image.failWrite(output)
@@ -198,6 +211,11 @@ class LinuxService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+    }
+
+    private fun runningNotification(): String {
+        val ip = localIpv4()
+        return if (ip != null) "Linux 运行中 · SSH root@$ip:2224" else "Linux 运行中 · SSH :2224"
     }
 
     private fun createChannel() {
