@@ -205,7 +205,9 @@ internal fun TerminalScreen(ui: UiState, modifier: Modifier = Modifier) {
             }
 
             override fun shouldBackButtonBeMappedToEscape(): Boolean = false
-            override fun shouldEnforceCharBasedInput(): Boolean = true
+            // false -> InputType.TYPE_NULL: IMEs send raw key events instead of
+            // composing (no pinyin/word candidate strip above the keyboard).
+            override fun shouldEnforceCharBasedInput(): Boolean = false
             override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
             override fun isTerminalViewSelected(): Boolean = true
             override fun copyModeChanged(copyMode: Boolean) {}
