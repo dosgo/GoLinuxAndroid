@@ -54,6 +54,8 @@ android {
 dependencies {
     // Built by scripts/build-aar.sh (gomobile bind ... -o app/libs/golinux.aar ./mobile)
     implementation(files("libs/golinux.aar"))
+    implementation(project(":terminal-view"))
+    implementation(project(":terminal-emulator"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

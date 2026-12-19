@@ -9,6 +9,7 @@
 - 内存可选 1 / 2 / 3 GB，处理器可选 2 / 4 / 6 vCPU
 - 设置里选择 RegionJIT（默认）或 BasicBlockJIT，下次启动虚拟机时生效
 - 启动后自动开启 SSH（`root` / `golinux`，端口 2224）
+- 应用内「终端」页：Termux TerminalView（xterm-256color）渲染，直接以 PTY 连接 guest 的 shell（不用 SSH），带 ESC/TAB/CTRL/方向键/ALT/PASTE 快捷键栏，支持双指缩放字号
 - 前台服务保活，切后台 SSH 不断
 - 首次引导、首页状态、设置页；主题跟随系统
 
@@ -40,6 +41,8 @@ git clone https://github.com/dosgo/linux-wasm.git build/smp-kernel/linux-wasm
 git -C build/smp-kernel/linux-wasm checkout --detach 75c830f7d078e4de42da88bd9894f5c0a7d09d9e
 make -C build/smp-kernel/linux-wasm smp-basicblock-bundle
 ```
+
+终端模块 `terminal-emulator` / `terminal-view` 来自 Termux（本地副本，见 Podroid 项目），预编译的 `libtermux.so` 和 `libgolinux-bridge.so` 已随仓库提交；需要重编时执行 `bash scripts/build-terminal-libs.sh`（需要 `ANDROID_NDK_HOME`）。
 
 在装有 Go、gomobile、Android SDK 和 NDK 的环境中设置 `ANDROID_HOME` 和 `ANDROID_NDK_HOME`，然后执行：
 

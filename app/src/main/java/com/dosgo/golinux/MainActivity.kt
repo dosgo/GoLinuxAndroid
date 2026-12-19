@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.AlertDialog
@@ -175,7 +177,7 @@ private fun GoLinuxTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
 // State
 // ---------------------------------------------------------------------------
 
-private data class UiState(
+internal data class UiState(
     val phase: String,
     val status: String,
     val detail: String,
@@ -338,6 +340,17 @@ private fun GoLinuxApp() {
                                     indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                                 ),
                             )
+                            NavigationBarItem(
+                                selected = tab == 2,
+                                onClick = { tab = 2 },
+                                icon = { Icon(Icons.Rounded.Terminal, contentDescription = "终端") },
+                                label = { Text("终端") },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                ),
+                            )
                         }
                     }
                 ) { innerPadding ->
@@ -350,7 +363,7 @@ private fun GoLinuxApp() {
                             onCopy = { label, text -> copyText(context, label, text) },
                             onCopyLogs = { copyText(context, "GoLinux 日志", buildLogText()) },
                         )
-                    } else {
+                    } else if (tab == 1) {
                         SettingsScreen(
                             ui = ui,
                             distroPref = distroPref,
@@ -426,6 +439,11 @@ private fun GoLinuxApp() {
                                 }
                             },
                             modifier = Modifier.padding(innerPadding),
+                        )
+                    } else {
+                        TerminalScreen(
+                            ui = ui,
+                            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
                         )
                     }
                 }

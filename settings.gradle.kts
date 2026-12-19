@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "GoLinuxAndroid"
-include(":app")
+include(":app", ":terminal-emulator", ":terminal-view")

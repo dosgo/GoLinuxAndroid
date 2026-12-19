@@ -549,6 +549,7 @@ func IsRunning() bool {
 func Close() error {
 	mu.Lock()
 	defer mu.Unlock()
+	closeTerminalServer()
 	var firstErr error
 	if sshPort != nil {
 		if err := sshPort.Close(); err != nil && firstErr == nil {
