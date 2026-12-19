@@ -89,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -271,6 +272,9 @@ private fun GoLinuxApp() {
     var diskPref by remember { mutableIntStateOf(prefs.getInt(KEY_DISK_GB, DEFAULT_DISK_GB)) }
     var distroPref by remember { mutableStateOf(prefs.guestDistro()) }
     var tab by remember { mutableIntStateOf(0) }
+    // Mount the terminal lazily on first visit, then keep it mounted so the
+    // guest PTY shell is not torn down and recreated on every tab switch.
+    var terminalMounted by remember { mutableStateOf(false) }
     var ui by remember { mutableStateOf(readUi(context)) }
     var refreshTick by remember { mutableIntStateOf(0) }
 
@@ -354,17 +358,35 @@ private fun GoLinuxApp() {
                         }
                     }
                 ) { innerPadding ->
-                    if (tab == 0) {
-                        HomeScreen(
-                            ui = ui,
-                            modifier = Modifier.padding(innerPadding),
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (tab == 2 && !terminalMounted) terminalMounted = true
+                        if (terminalMounted) {
+                            TerminalScreen(
+                                ui = ui,
+                                visible = tab == 2,
+                                modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding),
+                            )
+                        }
+                        if (tab == 0) {
+                            Surface(
+                                modifier = Modifier.fillMaxSize().swallowPointer(),
+                                color = MaterialTheme.colorScheme.background,
+                            ) {
+                                HomeScreen(
+                                    ui = ui,
+                                    modifier = Modifier.padding(innerPadding),
                             onStart = { startVm(context) },
                             onStop = { stopVm(context) },
                             onCopy = { label, text -> copyText(context, label, text) },
-                            onCopyLogs = { copyText(context, "GoLinux 日志", buildLogText()) },
-                        )
-                    } else if (tab == 1) {
-                        SettingsScreen(
+                                    onCopyLogs = { copyText(context, "GoLinux 日志", buildLogText()) },
+                                )
+                            }
+                        } else if (tab == 1) {
+                            Surface(
+                                modifier = Modifier.fillMaxSize().swallowPointer(),
+                                color = MaterialTheme.colorScheme.background,
+                            ) {
+                                SettingsScreen(
                             ui = ui,
                             distroPref = distroPref,
                             onDistroChange = { value ->
@@ -438,13 +460,10 @@ private fun GoLinuxApp() {
                                     refreshTick++
                                 }
                             },
-                            modifier = Modifier.padding(innerPadding),
-                        )
-                    } else {
-                        TerminalScreen(
-                            ui = ui,
-                            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
-                        )
+                                    modifier = Modifier.padding(innerPadding),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1527,5 +1546,15 @@ private fun InfoRow(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Medium,
         )
+    }
+}
+
+// Opaque tab content shown above the still-mounted terminal; consume pointer
+// input so taps on empty areas never reach the terminal underneath.
+private fun Modifier.swallowPointer(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent()
+        }
     }
 }

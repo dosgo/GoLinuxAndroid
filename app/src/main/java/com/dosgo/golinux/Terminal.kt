@@ -85,7 +85,7 @@ private class GolinuxTerminalSession(
 }
 
 @Composable
-internal fun TerminalScreen(ui: UiState, modifier: Modifier = Modifier) {
+internal fun TerminalScreen(ui: UiState, visible: Boolean = true, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val running = ui.phase == "running"
     if (!running) {
@@ -205,9 +205,7 @@ internal fun TerminalScreen(ui: UiState, modifier: Modifier = Modifier) {
             }
 
             override fun shouldBackButtonBeMappedToEscape(): Boolean = false
-            // false -> InputType.TYPE_NULL: IMEs send raw key events instead of
-            // composing (no pinyin/word candidate strip above the keyboard).
-            override fun shouldEnforceCharBasedInput(): Boolean = false
+            override fun shouldEnforceCharBasedInput(): Boolean = true
             override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
             override fun isTerminalViewSelected(): Boolean = true
             override fun copyModeChanged(copyMode: Boolean) {}
@@ -304,6 +302,28 @@ internal fun TerminalScreen(ui: UiState, modifier: Modifier = Modifier) {
         }
     }
     viewRef.value = view
+
+    // Keep the PTY session alive while another tab is shown: only screen-on,
+    // focus and the IME follow visibility, the shell is never reconnected.
+    LaunchedEffect(visible) {
+        view.keepScreenOn = visible
+        if (visible) {
+            if (session != null) {
+                view.requestFocus()
+                view.post {
+                    view.updateSize()
+                    view.onScreenUpdated()
+                }
+            }
+        } else {
+            view.clearFocus()
+            (context as? Activity)?.let { activity ->
+                WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                    .hide(WindowInsetsCompat.Type.ime())
+            }
+        }
+    }
+
 
     LaunchedEffect(fontSize) {
         view.setTextSize(fontSize)

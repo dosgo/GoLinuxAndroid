@@ -66,9 +66,17 @@ int main(int argc, char **argv) {
         cfmakeraw(&raw);
         tcsetattr(STDIN_FILENO, TCSANOW, &raw);
     }
-    signal(SIGINT, on_term);
-    signal(SIGTERM, on_term);
-    signal(SIGHUP, on_term);
+    /* No SA_RESTART: the handler only sets a flag, so select() must wake up
+     * with EINTR and let the loop observe g_stop and exit. Otherwise the
+     * bridge (and its guest shell behind the socket) outlives the session. */
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_term;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     char buf[65536];
