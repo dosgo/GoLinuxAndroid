@@ -142,6 +142,7 @@ var (
 	dataMount    *linux.HostDir
 	baseMounts   []*linux.HostDir
 	imageFile    *os.File
+	rootDiskFile *os.File
 	sshPort      *linux.PublishedPort
 	diskRootMode bool
 	lastNotice   string
@@ -337,6 +338,10 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 		if imgFile != nil {
 			imgFile.Close()
 		}
+		if rootDiskFile != nil {
+			rootDiskFile.Close()
+			rootDiskFile = nil
+		}
 		mount.Close()
 	}
 
@@ -426,16 +431,24 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 			}
 		}
 
-		// Base-system mount of dataDir, so enterRoot can attach rootfs.img to
-		// /dev/loop0 before the image's overlay is mounted.
-		baseHost, err := linux.OpenHostDir(dataDir)
-		if err != nil {
+		// Attach rootfs.img as a native guest block device (/dev/wdb). The
+		// kernel's block driver reads/writes the host file through ReadAt/
+		// WriteAt directly, skipping the p9/hostfs file protocol that a
+		// loop-backed ext4 image over a hostfs mount would pay on every IO.
+		blockDiskPath := filepath.Join(dataDir, diskName)
+		df, openErr := os.OpenFile(blockDiskPath, os.O_RDWR, 0)
+		if openErr != nil {
 			cleanup()
-			return fmt.Errorf("open root disk host dir: %w", err)
+			return fmt.Errorf("open root disk block device: %w", openErr)
 		}
-		openedBase = append(openedBase, baseHost)
-		cfg.BaseMounts = []linux.Mount{{Path: rootHostBaseDir, FS: baseHost}}
-		cfg.RootDiskImage = diskName
+		st, statErr := df.Stat()
+		if statErr != nil {
+			df.Close()
+			cleanup()
+			return fmt.Errorf("stat root disk block device: %w", statErr)
+		}
+		rootDiskFile = df
+		cfg.RootDiskBlock = &linux.DiskFile{File: df, Size: st.Size()}
 		useDiskRoot = true
 	}
 
@@ -568,6 +581,12 @@ func Close() error {
 			firstErr = err
 		}
 		imageFile = nil
+	}
+	if rootDiskFile != nil {
+		if err := rootDiskFile.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		rootDiskFile = nil
 	}
 	if dataMount != nil {
 		if err := dataMount.Close(); err != nil && firstErr == nil {
