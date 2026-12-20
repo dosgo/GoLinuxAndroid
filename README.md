@@ -75,6 +75,17 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | seq + sort 20 万行 | 1270 ms | 5150 ms | **500 ms** |
 | sort 20 万行 | 870–970 ms | 3000–3780 ms | **370–380 ms** |
 
+## 性能测试脚本
+
+仓库根目录的 `perf.sh` 在 guest 内运行（把脚本拷进 guest 后执行 `sh /root/perf.sh`，或直接在 VS Code 终端里运行），完整报告写到 `/tmp/perfbench/report.txt`，末尾附「idle vs 冷编译负载」汇总表：
+
+- **微基准**：无竞争互斥锁、竞争互斥锁（futex 唤醒）、CAS 自旋锁、原子加/CAS/LDAR-STLR 交接、goroutine 切换与 channel ping-pong、定时器、`time.Now`、直接调用/接口分发、fib、map、分配
+- **VS Code 交互指标**：`/bin/true` 与 `sh -c true` 启动延迟、VS Code 自带 node 启动耗时、5ms 定时器唤醒延迟、文件 stat/open/read/创建写删除、回环 TCP 与 HTTP 往返、对 VS Code server 端口的 HTTP ping、用 VS Code 的 node 测事件循环延迟
+- **Go 冷编译**：`go build encoding/json`（`-p 4`、`go clean -cache`、`-toolexec` 逐工具计时），给出总耗时与 compile/asm 合计
+- **负载下交互**：第二次冷编译在后台运行时重跑上面的交互探测，和空闲态并排对比
+
+`SKIP_LOAD=1 sh perf.sh` 可跳过两次冷编译，只跑微基准与空闲态交互探测。脚本内嵌探测程序的 Go 源码，会优先使用预编译的 `/root/perfbench`，找不到才在 guest 里现编（冷缓存下较慢）。
+
 ## 说明
 
 如需重建随 APK 打包的镜像：
