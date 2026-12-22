@@ -14,7 +14,11 @@ func TestGuestMemoryBytesFor(t *testing.T) {
 		{0, 1024 << 20},
 		{2048, 2048 << 20},
 		{128, 512 << 20},
-		{16384, 3072 << 20},
+		{3072, 3072 << 20},
+		{4096, 4096 << 20},
+		{6144, 6144 << 20},
+		{8192, 8192 << 20},
+		{16384, 8192 << 20},
 	}
 	for _, c := range cases {
 		if got := guestMemoryBytesFor(c.in); got != c.want {

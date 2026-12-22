@@ -6,7 +6,7 @@
 
 - 系统镜像可选 Alpine 3.22.8（musl，默认，体积最小）或 Debian 13 trixie-slim（glibc 2.41，可直接运行官方 glibc 二进制，如 code-server）
 - 真实内核，ext4 持久磁盘（2 / 4 / 8 / 16 GB，只能扩容），两个发行版各自使用独立根盘
-- 内存可选 1 / 2 / 3 GB，处理器可选 2 / 4 / 6 vCPU
+- 内存可选 1 / 2 / 3 / 4 / 6 / 8 GB，处理器可选 2 / 4 / 6 vCPU
 - 设置里选择 RegionJIT（默认）或 BasicBlockJIT，下次启动虚拟机时生效
 - 启动后自动开启 SSH（`root` / `golinux`，端口 2224）
 - 应用内「终端」页：Termux TerminalView（xterm-256color）渲染，直接以 PTY 连接 guest 的 shell（不用 SSH），带 ESC/TAB/CTRL/方向键/ALT/PASTE 快捷键栏，支持双指缩放字号

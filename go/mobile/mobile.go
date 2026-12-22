@@ -25,7 +25,7 @@ const (
 	// lazily as the guest touches pages.
 	defaultGuestMemoryMB = 1024
 	minGuestMemoryMB     = 512
-	maxGuestMemoryMB     = 3072
+	maxGuestMemoryMB     = 8192
 	execTimeout          = 240 * time.Second
 	maxOutputBytes       = 4 << 20
 
@@ -199,7 +199,7 @@ func Start(dataDir, imagePath string, allowNetwork bool) error {
 }
 
 // StartWithOptions is Start with explicit guest RAM (MiB) and root disk size
-// (GiB). memoryMB <= 0 uses the default (1024 MiB), clamped to 512–3072.
+// (GiB). memoryMB <= 0 uses the default (1024 MiB), clamped to 512–8192.
 // diskGB <= 0 uses the default (2 GiB), clamped to 2–16. For an existing
 // rootfs.img the disk can only grow: when diskGB asks for a larger size the
 // host truncates the image and the guest's ext4 file system is grown offline

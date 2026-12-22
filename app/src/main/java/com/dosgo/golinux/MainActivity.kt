@@ -196,7 +196,7 @@ internal data class UiState(
 private const val PREFS_NAME = "golinux_settings"
 private const val KEY_MEMORY_MB = "memory_mb"
 private const val DEFAULT_MEMORY_MB = 1024
-private val MEMORY_OPTIONS_MB = listOf(1024, 2048, 3072)
+private val MEMORY_OPTIONS_MB = listOf(1024, 2048, 3072, 4096, 6144, 8192)
 private const val KEY_DISK_GB = "disk_gb"
 private const val DEFAULT_DISK_GB = 2
 private val DISK_OPTIONS_GB = listOf(2, 4, 8, 16)
@@ -535,7 +535,7 @@ private fun OnboardingScreen(
             StepCard(
                 number = 2,
                 title = "虚拟机配置",
-                description = "Alpine 3.22.8（musl）或 Debian 13（glibc）· 默认 1 GB 内存（设置里可调 1–3 GB，重启生效）· 2、4 或 6 vCPU · 设置里可选择 JIT 和系统镜像。启动后在后台保持运行，切到其他 App 不会断。",
+                description = "Alpine 3.22.8（musl）或 Debian 13（glibc）· 默认 1 GB 内存（设置里可调 1–8 GB，重启生效）· 2、4 或 6 vCPU · 设置里可选择 JIT 和系统镜像。启动后在后台保持运行，切到其他 App 不会断。",
             )
             Spacer(Modifier.height(12.dp))
             StepCard(
@@ -1314,7 +1314,7 @@ private fun SettingsScreen(
                     } else if (running) {
                         "当前运行中为 ${memoryLabel(ui.memoryMb)}，修改内存需重启虚拟机。"
                     } else {
-                        "内存仅在启动时生效；宿主机按 guest 实际使用量占用，选 2–3 GB 不会立刻吃掉手机内存。"
+                        "内存仅在启动时生效；宿主机按 guest 实际使用量占用，选 4 GB 以上建议手机剩余内存充足（8 GB 机型谨慎选择 6–8 GB）。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1513,7 +1513,10 @@ private fun MemoryRow(label: String, valueMb: Int, currentMb: Int, onChange: (In
                 when (valueMb) {
                     1024 -> "默认 · 日常使用与编译标准库"
                     2048 -> "更大 page cache，适合较大项目"
-                    else -> "上限 · 编译更吃内存的任务"
+                    3072 -> "编译更吃内存的任务"
+                    4096 -> "4 GB · 大项目编译、IDE 更从容"
+                    6144 -> "6 GB · 重度编译与多任务"
+                    else -> "8 GB · 建议手机可用内存充足时选择"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
