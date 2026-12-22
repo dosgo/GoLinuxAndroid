@@ -140,7 +140,6 @@ var (
 	mu           sync.Mutex
 	vm           *linux.Machine
 	dataMount    *linux.HostDir
-	baseMounts   []*linux.HostDir
 	imageFile    *os.File
 	rootDiskFile *os.File
 	sshPort      *linux.PublishedPort
@@ -330,11 +329,7 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 		}
 	}
 
-	var openedBase []*linux.HostDir
 	cleanup := func() {
-		for _, d := range openedBase {
-			d.Close()
-		}
 		if imgFile != nil {
 			imgFile.Close()
 		}
@@ -468,7 +463,6 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 
 	vm = m
 	dataMount = mount
-	baseMounts = openedBase
 	imageFile = imgFile
 	diskRootMode = useDiskRoot
 	return nil
@@ -594,12 +588,6 @@ func Close() error {
 		}
 		dataMount = nil
 	}
-	for _, d := range baseMounts {
-		if err := d.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	baseMounts = nil
 	diskRootMode = false
 	return firstErr
 }
