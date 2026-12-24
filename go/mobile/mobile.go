@@ -125,6 +125,28 @@ e2fsck -f -y /dev/wdb >/dev/null 2>&1 || true
 resize2fs /dev/wdb
 sync
 `
+
+	// shrinkRootDiskTemplate runs in a temporary RAM-overlay machine with the
+	// disk still attached at its current (larger) size as /dev/wdb, to shrink
+	// its ext4 file system down to {{SIZE}} before the host truncates the
+	// image file. If the data does not fit in the target size resize2fs fails
+	// and the disk is left as it was.
+	shrinkRootDiskTemplate = `set -e
+if ! command -v resize2fs >/dev/null 2>&1 || ! command -v e2fsck >/dev/null 2>&1; then
+  if command -v apk >/dev/null 2>&1; then
+    apk add --no-cache e2fsprogs e2fsprogs-extra >/dev/null 2>&1 || apk add --no-cache e2fsprogs e2fsprogs-extra
+  elif command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get update >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends e2fsprogs
+  else
+    echo "resize2fs is missing and the guest has no apk or apt-get" >&2
+    exit 1
+  fi
+fi
+e2fsck -f -y /dev/wdb >/dev/null 2>&1 || true
+resize2fs /dev/wdb {{SIZE}}
+sync
+`
 )
 
 var (
@@ -171,6 +193,52 @@ func bootDiskTool(cfg linux.Config, f *os.File, size int64) (*linux.Machine, err
 	tool.RootDiskBlock = nil
 	tool.RawDisks = []*linux.DiskFile{{File: f, Size: size}}
 	return linux.New(tool)
+}
+
+func shrinkRootDiskScript(diskGB int64) string {
+	return strings.ReplaceAll(shrinkRootDiskTemplate, "{{SIZE}}", fmt.Sprintf("%dM", diskGB<<10))
+}
+
+// runDiskTool runs script in a temporary RAM-overlay machine with the disk at
+// diskPath attached as /dev/wdb (at its current file size), and returns the
+// last part of the error output when it fails.
+func runDiskTool(cfg linux.Config, diskPath, script string) error {
+	f, err := os.OpenFile(diskPath, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	m, err := bootDiskTool(cfg, f, st.Size())
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), execTimeout+5*time.Second)
+	defer cancel()
+	res, execErr := m.Exec(ctx, "sh", "-c", script)
+	closeErr := m.Close()
+	if execErr != nil {
+		return execErr
+	}
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(res.Stderr + " " + res.Stdout)
+		if msg == "" {
+			msg = fmt.Sprintf("exit %d", res.ExitCode)
+		}
+		return fmt.Errorf("%s", msg)
+	}
+	return closeErr
+}
+
+// truncTail keeps the last n bytes of msg, for notices.
+func truncTail(msg string, n int) string {
+	if len(msg) > n {
+		return msg[len(msg)-n:]
+	}
+	return msg
 }
 
 func fileExists(path string) bool {
@@ -401,65 +469,46 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 				return fmt.Errorf("create root disk: %s was not created", diskPath)
 			}
 		} else {
-			// Existing root disk: growing is allowed, shrinking is not. The
-			// host truncates the image file, then a temporary RAM-overlay
-			// machine grows the ext4 file system on /dev/wdb offline (the
-			// disk is not the root overlay yet). If that fails, the marker
-			// file makes the next boot retry.
+			// Existing root disk: grow or shrink offline, in a temporary
+			// RAM-overlay machine with the disk attached as /dev/wdb (not the
+			// root overlay yet).
 			st, statErr := os.Stat(diskPath)
 			if statErr != nil {
 				cleanup()
 				return fmt.Errorf("stat root disk: %w", statErr)
 			}
 			_, markerErr := os.Stat(markerPath)
-			needResize := markerErr == nil
+			needGrow := markerErr == nil
 			if wantBytes > st.Size() {
+				// Grow: the host enlarges the image file first, then the
+				// filesystem is grown to fill it. The marker file makes a
+				// failed grow retry on the next boot.
 				if err := os.Truncate(diskPath, wantBytes); err != nil {
 					cleanup()
 					return fmt.Errorf("grow root disk: %w", err)
 				}
 				_ = os.WriteFile(markerPath, []byte(fmt.Sprintf("%d", diskSizeGB)), 0o644)
-				needResize = true
+				needGrow = true
 			}
-			if needResize {
-				gf, openErr := os.OpenFile(diskPath, os.O_RDWR, 0)
-				if openErr != nil {
-					cleanup()
-					return fmt.Errorf("open root disk for resize: %w", openErr)
-				}
-				gst, statErr := gf.Stat()
-				if statErr != nil {
-					gf.Close()
-					cleanup()
-					return fmt.Errorf("stat root disk for resize: %w", statErr)
-				}
-				rvm, bootErr := bootDiskTool(cfg, gf, gst.Size())
-				if bootErr != nil {
-					gf.Close()
-					cleanup()
-					return fmt.Errorf("resize boot: %w", bootErr)
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), execTimeout+5*time.Second)
-				res, execErr := rvm.Exec(ctx, "sh", "-c", growRootDiskScript)
-				cancel()
-				closeErr := rvm.Close()
-				gf.Close()
-				if execErr != nil || res.ExitCode != 0 {
-					msg := ""
-					if execErr != nil {
-						msg = execErr.Error()
-					} else {
-						msg = strings.TrimSpace(res.Stderr + " " + res.Stdout)
-					}
-					if len(msg) > 200 {
-						msg = msg[len(msg)-200:]
-					}
-					lastNotice = fmt.Sprintf("根盘扩容失败（下次启动自动重试）: %s", msg)
-				} else if closeErr != nil {
-					lastNotice = fmt.Sprintf("根盘扩容失败（下次启动自动重试）: %v", closeErr)
+			if needGrow {
+				if err := runDiskTool(cfg, diskPath, growRootDiskScript); err != nil {
+					lastNotice = fmt.Sprintf("根盘扩容失败（下次启动自动重试）: %s", truncTail(err.Error(), 200))
 				} else {
 					_ = os.Remove(markerPath)
 					lastNotice = fmt.Sprintf("根盘已扩容到 %d GB", diskSizeGB)
+				}
+			}
+			if wantBytes < st.Size() {
+				// Shrink: the filesystem is shrunk while the device is still
+				// large, then the host truncates the image file. If the data
+				// does not fit, resize2fs fails and the disk is left as it was.
+				if err := runDiskTool(cfg, diskPath, shrinkRootDiskScript(diskSizeGB)); err != nil {
+					lastNotice = fmt.Sprintf("根盘缩小失败（数据可能超出 %d GB）: %s", diskSizeGB, truncTail(err.Error(), 200))
+				} else if err := os.Truncate(diskPath, wantBytes); err != nil {
+					lastNotice = fmt.Sprintf("根盘缩小失败（截断镜像文件）: %v", err)
+				} else {
+					_ = os.Remove(markerPath)
+					lastNotice = fmt.Sprintf("根盘已缩小到 %d GB", diskSizeGB)
 				}
 			}
 		}

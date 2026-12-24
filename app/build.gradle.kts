@@ -19,11 +19,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.dosgo.golinux.smp.basic"
+        applicationId = "com.dosgo.golinux"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8-smp-jit-select"
+        versionCode = 9
+        versionName = "0.9-jit"
         ndk {
             abiFilters += "arm64-v8a"
         }

@@ -420,20 +420,15 @@ private fun GoLinuxApp() {
                             },
                             diskPref = diskPref,
                             onDiskChange = { value ->
-                                val cur = currentDiskGb(ui.rootfsTotalGb)
-                                if (cur > 0 && value < cur) {
-                                    Toast.makeText(context, "磁盘只能扩容，不能缩小", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    diskPref = value
-                                    prefs.edit().putInt(KEY_DISK_GB, value).apply()
-                                    val running = ui.phase == "running" || ui.phase == "starting"
-                                    Toast.makeText(
-                                        context,
-                                        if (running) "已保存为 ${value} GB，重启虚拟机后生效"
-                                        else "磁盘已设为 ${value} GB，下次启动生效",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
+                                diskPref = value
+                                prefs.edit().putInt(KEY_DISK_GB, value).apply()
+                                val running = ui.phase == "running" || ui.phase == "starting"
+                                Toast.makeText(
+                                    context,
+                                    if (running) "已保存为 ${value} GB，重启虚拟机后生效"
+                                    else "磁盘已设为 ${value} GB，下次启动生效",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             },
                             onCopyLogs = { copyText(context, "GoLinux 日志", buildLogText()) },
                             onClearRootfs = {
@@ -517,7 +512,7 @@ private fun OnboardingScreen(
             StepCard(
                 number = 1,
                 title = "持久化存储",
-                description = "首次启动会在 App 私有目录创建稀疏 ext4 镜像 rootfs.img（Debian 用 rootfs-debian.img），装包和系统改动直接写入手机闪存，实际按需占用；创建后只能扩容不能缩小。",
+                description = "首次启动会在 App 私有目录创建稀疏 ext4 镜像 rootfs.img（Debian 用 rootfs-debian.img），装包和系统改动直接写入手机闪存，实际按需占用；可在设置里调整大小，下次启动时离线扩容或缩容。",
             ) {
                 Spacer(Modifier.height(8.dp))
                 DISK_OPTIONS_GB.forEachIndexed { index, gb ->
@@ -1312,16 +1307,18 @@ private fun SettingsScreen(
                     if (index > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     }
-                    DiskRow("$gb GB", gb, diskPref, curDiskGb, onDiskChange)
+                    DiskRow("$gb GB", gb, diskPref, 0, onDiskChange)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
                     when {
                         curDiskGb == 0 -> "首次启动会按所选大小创建 ext4 根盘（稀疏文件，按实际写入占用）。"
                         running && diskPref > curDiskGb -> "当前根盘 ${curDiskGb} GB，已选择 ${diskPref} GB，重启虚拟机后扩容。"
-                        running -> "当前根盘 ${curDiskGb} GB；扩容需要重启虚拟机，且只能扩不能缩。"
+                        running && diskPref < curDiskGb -> "当前根盘 ${curDiskGb} GB，已选择 ${diskPref} GB，重启虚拟机后缩容（数据需放得下）。"
+                        running -> "当前根盘 ${curDiskGb} GB；调整大小需要重启虚拟机。"
                         diskPref > curDiskGb -> "下次启动时将把根盘从 ${curDiskGb} GB 扩容到 ${diskPref} GB。"
-                        else -> "根盘已创建为 ${curDiskGb} GB；只能扩容，不能缩小。缩小需先清除根盘数据。"
+                        diskPref < curDiskGb -> "下次启动时将把根盘从 ${curDiskGb} GB 缩容到 ${diskPref} GB（数据需放得下，否则保持原大小）。"
+                        else -> "根盘已创建为 ${curDiskGb} GB；可在上方调整大小，下次启动生效。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
