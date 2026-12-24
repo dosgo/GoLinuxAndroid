@@ -8,13 +8,12 @@ internal const val KEY_JIT_MODE = "jit_mode"
 internal const val KEY_GUEST_DISTRO = "guest_distro"
 
 internal enum class GuestJit(val label: String) {
-    REGION("RegionJIT"),
     BASIC_BLOCK("BasicBlockJIT"),
 }
 
 internal fun SharedPreferences.guestJit(): GuestJit {
     val saved = getString(KEY_JIT_MODE, null)
-    return GuestJit.entries.firstOrNull { it.label == saved } ?: GuestJit.REGION
+    return GuestJit.entries.firstOrNull { it.label == saved } ?: GuestJit.BASIC_BLOCK
 }
 internal val CPU_OPTIONS = listOf(2, 4, 6)
 
@@ -83,7 +82,7 @@ object LinuxState {
     var cpuCount: Int = 2
 
     @Volatile
-    internal var jitMode: GuestJit = GuestJit.REGION
+    internal var jitMode: GuestJit = GuestJit.BASIC_BLOCK
 
     @Volatile
     internal var distro: GuestDistro = GuestDistro.ALPINE

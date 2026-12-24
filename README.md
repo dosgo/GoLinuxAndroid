@@ -7,7 +7,7 @@
 - 系统镜像可选 Alpine 3.22.8（musl，默认，体积最小）或 Debian 13 trixie-slim（glibc 2.41，可直接运行官方 glibc 二进制，如 code-server）
 - 真实内核，ext4 持久磁盘（2 / 4 / 8 / 16 GB，只能扩容），两个发行版各自使用独立根盘
 - 内存可选 1 / 2 / 3 / 4 / 6 / 8 GB，处理器可选 2 / 4 / 6 vCPU
-- 设置里选择 RegionJIT（默认）或 BasicBlockJIT，下次启动虚拟机时生效
+- 固定使用 BasicBlockJIT（基础块 JIT，支持多 vCPU）
 - 启动后自动开启 SSH（`root` / `golinux`，端口 2224）
 - 应用内「终端」页：Termux TerminalView（xterm-256color）渲染，直接以 PTY 连接 guest 的 shell（不用 SSH），带 ESC/TAB/CTRL/方向键/ALT/PASTE 快捷键栏，支持双指缩放字号
 - 前台服务保活，切后台 SSH 不断
@@ -54,13 +54,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## go-linux 改动
 
-本仓库的 `go/go.mod` 固定了 [dosgo/go-linux](https://github.com/dosgo/go-linux) 的 SMP 提交。它在原有 Android 补丁上加入多 vCPU 和 JIT 选择。原 Android 补丁包括：
+本仓库的 `go/go.mod` 固定了 [dosgo/go-linux](https://github.com/dosgo/go-linux) `smp-upstream-multicore` 分支的提交：以上游 main 为基础（多 vCPU、BasicBlockJIT 全部指令翻译都在上游），只保留少量 Android 补丁：
 
-- `linux.go`：新增 `Config.BaseMounts`、`Config.RootDiskImage`
-- `container.go`：`enterRoot` 支持用 `/data/rootfs.img` 的 ext4 loop（`commit=5`）作 overlay upper/work
-- `mount.go`：每台机器共享一个 9p 服务（base mount 与 `/data` 共用 vsock 端口）
-- `internal/hostfs/dir.go`：宿主拒绝硬链接时退化为复制文件；创建后补 `chmod`（Android umask）
-- `internal/jit`、`internal/translate`、`internal/hostfs`、`internal/hostprog/guest`：构建约束增加 `android/arm64`
+- `linux.go`、`container.go`：新增 `Config.RootDiskBlock` / `DiskFile`，`/data/rootfs.img` 的 ext4 根盘作为 `/dev/wdb` 原生块设备挂载（`commit=1`）作 overlay upper/work
+- `internal/hostfs/dir.go`：宿主拒绝硬链接时退化为复制文件；`chmod` 走 fd 避开 Android 14 seccomp 对 `fchmodat2` 的拦截；创建后补 `chmod`（Android umask）
+- `internal/hostfs`、`internal/hostprog/guest`：构建约束增加 `android/arm64`
 
 ## 性能对比
 

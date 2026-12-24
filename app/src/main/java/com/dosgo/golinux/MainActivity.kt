@@ -406,10 +406,6 @@ private fun GoLinuxApp() {
                                 prefs.edit().putInt(KEY_CPU_COUNT, value).apply()
                             },
                             jitPref = jitPref,
-                            onJitChange = { value ->
-                                jitPref = value
-                                prefs.edit().putString(KEY_JIT_MODE, value.label).apply()
-                            },
                             memoryPref = memoryPref,
                             onMemoryChange = { value ->
                                 memoryPref = value
@@ -1151,7 +1147,6 @@ private fun SettingsScreen(
     cpuPref: Int,
     onCpuChange: (Int) -> Unit,
     jitPref: GuestJit,
-    onJitChange: (GuestJit) -> Unit,
     diskPref: Int,
     onDiskChange: (Int) -> Unit,
     onCopyLogs: () -> Unit,
@@ -1273,26 +1268,14 @@ private fun SettingsScreen(
 
         item {
             SettingsCard(title = "JIT") {
-                GuestJit.entries.forEach { mode ->
-                    val selected = jitPref == mode
-                    Row(
-                        modifier = Modifier.fillMaxWidth().selectable(
-                            selected = selected,
-                            role = Role.RadioButton,
-                            onClick = { onJitChange(mode) },
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(mode.label, modifier = Modifier.weight(1f))
-                        RadioButton(selected = selected, onClick = null)
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(GuestJit.BASIC_BLOCK.label, modifier = Modifier.weight(1f))
                 }
                 Text(
-                    if (running && ui.jitMode != jitPref) {
-                        "当前为 ${ui.jitMode.label}，重启后使用 ${jitPref.label}。"
-                    } else {
-                        "JIT 设置在启动时生效。"
-                    },
+                    "多 vCPU 使用 BasicBlockJIT（基础块 JIT），启动时生效。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
