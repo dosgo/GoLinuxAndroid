@@ -213,7 +213,7 @@ private fun readUi(context: Context): UiState {
     val active = LinuxState.phase == "running" || LinuxState.phase == "starting"
     val effectiveMemoryMb = if (active && LinuxState.memoryMb > 0) LinuxState.memoryMb else prefMemoryMb
     val distro = if (active) LinuxState.distro else prefs.guestDistro()
-    val rootfs = File(File(context.filesDir, "golinux"), "data/${distro.rootDisk}")
+    val rootfs = File(File(File(context.filesDir, "golinux"), "disks"), distro.rootDisk)
     var usedBytes = 0L
     var totalBytes = 0L
     if (rootfs.exists()) {
@@ -441,7 +441,7 @@ private fun GoLinuxApp() {
                                     Toast.makeText(context, "请先停止虚拟机", Toast.LENGTH_SHORT).show()
                                 } else {
                                     val distro = prefs.guestDistro()
-                                    val rootfs = File(File(context.filesDir, "golinux"), "data/${distro.rootDisk}")
+                                    val rootfs = File(File(File(context.filesDir, "golinux"), "disks"), distro.rootDisk)
                                     val marker = File(rootfs.parentFile, distro.rootDisk + ".needresize")
                                     val deleted = if (rootfs.exists()) rootfs.delete() else true
                                     marker.delete()

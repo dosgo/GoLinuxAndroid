@@ -37,8 +37,7 @@ const (
 	minRootDiskGB     = 2
 	maxRootDiskGB     = 16
 
-	rootDiskLabel   = "golinux"
-	rootHostBaseDir = "/run/go-linux/hostdisk"
+	rootDiskLabel = "golinux"
 
 	// defaultRootDiskName is the root disk of the bundled Alpine image.
 	// Other base images get a disk of their own (see rootDiskNameFor), so
@@ -87,10 +86,10 @@ sleep 1
 is_running || /usr/sbin/sshd
 `
 
-	// provisionRootDiskTemplate runs on the first boot, while the overlay is
-	// still in RAM, to create the ext4 image file that later boots use as the
-	// writable root overlay.
-	provisionRootDiskTemplate = `set -e
+	// provisionRootDiskScript runs in a temporary RAM-overlay machine with the
+	// new sparse disk attached as /dev/wdb, to format it as the ext4 file
+	// system that later boots use as the writable root overlay.
+	provisionRootDiskScript = `set -e
 if ! command -v mkfs.ext4 >/dev/null 2>&1; then
   if command -v apk >/dev/null 2>&1; then
     apk add --no-cache e2fsprogs >/dev/null 2>&1 || apk add --no-cache e2fsprogs
@@ -102,19 +101,15 @@ if ! command -v mkfs.ext4 >/dev/null 2>&1; then
     exit 1
   fi
 fi
-rm -f /data/{{DISK}}
-truncate -s {{SIZE}} /data/{{DISK}}
-mkfs.ext4 -F -q -L ` + rootDiskLabel + ` /data/{{DISK}}
+mkfs.ext4 -F -q -L ` + rootDiskLabel + ` /dev/wdb
 sync
 `
 
-	// growRootDiskTemplate runs in a temporary RAM-overlay machine before the
-	// real boot, while the root disk is not mounted, to grow its ext4 file
-	// system offline after the host truncated the image to a larger size. The
-	// guest's resize2fs cannot resize the mounted loop device online
-	// (Resource busy), so the resize is done here with the tools in the base
-	// image.
-	growRootDiskTemplate = `set -e
+	// growRootDiskScript runs in a temporary RAM-overlay machine with the
+	// enlarged disk attached as /dev/wdb, to grow its ext4 file system
+	// offline (the disk is not mounted as the root overlay yet) after the host
+	// truncated the image file to a larger size.
+	growRootDiskScript = `set -e
 if ! command -v resize2fs >/dev/null 2>&1 || ! command -v e2fsck >/dev/null 2>&1; then
   if command -v apk >/dev/null 2>&1; then
     apk add --no-cache e2fsprogs e2fsprogs-extra >/dev/null 2>&1 || apk add --no-cache e2fsprogs e2fsprogs-extra
@@ -126,12 +121,8 @@ if ! command -v resize2fs >/dev/null 2>&1 || ! command -v e2fsck >/dev/null 2>&1
     exit 1
   fi
 fi
-[ -b /dev/loop0 ] || mknod /dev/loop0 b 7 0
-losetup -d /dev/loop0 2>/dev/null || true
-losetup /dev/loop0 /data/{{DISK}}
-e2fsck -f -y /dev/loop0 >/dev/null 2>&1 || true
-resize2fs /dev/loop0
-losetup -d /dev/loop0
+e2fsck -f -y /dev/wdb >/dev/null 2>&1 || true
+resize2fs /dev/wdb
 sync
 `
 )
@@ -163,13 +154,23 @@ func rootDiskNameFor(imagePath string) string {
 	return "rootfs-" + base + ".img"
 }
 
-func provisionRootDiskScript(diskName string, diskGB int64) string {
-	s := strings.ReplaceAll(provisionRootDiskTemplate, "{{DISK}}", diskName)
-	return strings.ReplaceAll(s, "{{SIZE}}", fmt.Sprintf("%dG", diskGB))
+// rootDiskDir is the host directory that holds the persistent root disk
+// images: a directory next to the shared dataDir, not mounted into the guest.
+// The disks are attached as native block devices, never through /data's 9p.
+func rootDiskDir(dataDir string) string {
+	return filepath.Join(filepath.Dir(filepath.Clean(dataDir)), "disks")
 }
 
-func growRootDiskScriptFor(diskName string) string {
-	return strings.ReplaceAll(growRootDiskTemplate, "{{DISK}}", diskName)
+// bootDiskTool boots the base image with a RAM overlay and the disk attached
+// as an extra native block device (/dev/wdb), without mounting /data, so a
+// command in the guest can format, check or grow the image before it becomes
+// the root overlay.
+func bootDiskTool(cfg linux.Config, f *os.File, size int64) (*linux.Machine, error) {
+	tool := cfg
+	tool.Mounts = nil
+	tool.RootDiskBlock = nil
+	tool.RawDisks = []*linux.DiskFile{{File: f, Size: size}}
+	return linux.New(tool)
 }
 
 func fileExists(path string) bool {
@@ -186,11 +187,12 @@ func fileExists(path string) bool {
 //	allowNetwork  when true, lets the guest reach any host/IP (net.AllowAll);
 //	              when false the guest only has loopback.
 //
-// For an OCI image the writable root overlay is an ext4 image file
-// (dataDir/rootfs.img, created on first start) attached to /dev/loop0 inside
-// the guest. All rootfs writes go through the guest's ext4 driver to that
-// file on the phone's flash, so hard links and root ownership work exactly as
-// on a normal Linux disk instead of depending on Android's app-storage rules.
+// For an OCI image the writable root overlay is an ext4 image file in the
+// "disks" directory next to dataDir (e.g. .../golinux/disks/rootfs.img,
+// created on first start), attached as the guest's native block device
+// /dev/wdb. All rootfs writes go through the guest's ext4 driver to that file
+// on the phone's flash, so hard links and root ownership work exactly as on a
+// normal Linux disk instead of depending on Android's app-storage rules.
 //
 // It returns an error if a machine is already running.
 func Start(dataDir, imagePath string, allowNetwork bool) error {
@@ -345,29 +347,52 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 	diskName := defaultRootDiskName
 	if cfg.Image != nil {
 		diskName = rootDiskNameFor(imagePath)
-		diskPath := filepath.Join(dataDir, diskName)
+		diskDir := rootDiskDir(dataDir)
+		if err := os.MkdirAll(diskDir, 0o755); err != nil {
+			cleanup()
+			return fmt.Errorf("create root disk dir: %w", err)
+		}
+		diskPath := filepath.Join(diskDir, diskName)
 		markerPath = diskPath + ".needresize"
+		wantBytes := diskSizeGB << 30
 		if !fileExists(diskPath) {
-			// First start: boot once with the RAM overlay to format the
-			// ext4 image on /data (real host storage).
-			pvm, bootErr := linux.New(cfg)
+			// First start: the host creates a sparse image file and a
+			// temporary RAM-overlay machine formats it as /dev/wdb.
+			pf, createErr := os.OpenFile(diskPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+			if createErr != nil {
+				cleanup()
+				return fmt.Errorf("create root disk file: %w", createErr)
+			}
+			if err := pf.Truncate(wantBytes); err != nil {
+				pf.Close()
+				_ = os.Remove(diskPath)
+				cleanup()
+				return fmt.Errorf("size root disk file: %w", err)
+			}
+			pvm, bootErr := bootDiskTool(cfg, pf, wantBytes)
 			if bootErr != nil {
+				pf.Close()
+				_ = os.Remove(diskPath)
 				cleanup()
 				return fmt.Errorf("provision boot: %w", bootErr)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), execTimeout+5*time.Second)
-			res, execErr := pvm.Exec(ctx, "sh", "-c", provisionRootDiskScript(diskName, diskSizeGB))
+			res, execErr := pvm.Exec(ctx, "sh", "-c", provisionRootDiskScript)
 			cancel()
 			closeErr := pvm.Close()
+			pf.Close()
 			if execErr != nil {
+				_ = os.Remove(diskPath)
 				cleanup()
 				return fmt.Errorf("create root disk: %w", execErr)
 			}
 			if res.ExitCode != 0 {
+				_ = os.Remove(diskPath)
 				cleanup()
 				return fmt.Errorf("create root disk failed (exit %d): %s%s", res.ExitCode, res.Stdout, res.Stderr)
 			}
 			if closeErr != nil {
+				_ = os.Remove(diskPath)
 				cleanup()
 				return fmt.Errorf("close provision machine: %w", closeErr)
 			}
@@ -377,15 +402,15 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 			}
 		} else {
 			// Existing root disk: growing is allowed, shrinking is not. The
-			// host truncates rootfs.img, then a temporary RAM-overlay machine
-			// grows the ext4 file system offline (rootfs.img is not mounted
-			// yet). If that fails, the marker file makes the next boot retry.
+			// host truncates the image file, then a temporary RAM-overlay
+			// machine grows the ext4 file system on /dev/wdb offline (the
+			// disk is not the root overlay yet). If that fails, the marker
+			// file makes the next boot retry.
 			st, statErr := os.Stat(diskPath)
 			if statErr != nil {
 				cleanup()
 				return fmt.Errorf("stat root disk: %w", statErr)
 			}
-			wantBytes := diskSizeGB << 30
 			_, markerErr := os.Stat(markerPath)
 			needResize := markerErr == nil
 			if wantBytes > st.Size() {
@@ -397,15 +422,28 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 				needResize = true
 			}
 			if needResize {
-				rvm, bootErr := linux.New(cfg)
+				gf, openErr := os.OpenFile(diskPath, os.O_RDWR, 0)
+				if openErr != nil {
+					cleanup()
+					return fmt.Errorf("open root disk for resize: %w", openErr)
+				}
+				gst, statErr := gf.Stat()
+				if statErr != nil {
+					gf.Close()
+					cleanup()
+					return fmt.Errorf("stat root disk for resize: %w", statErr)
+				}
+				rvm, bootErr := bootDiskTool(cfg, gf, gst.Size())
 				if bootErr != nil {
+					gf.Close()
 					cleanup()
 					return fmt.Errorf("resize boot: %w", bootErr)
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), execTimeout+5*time.Second)
-				res, execErr := rvm.Exec(ctx, "sh", "-c", growRootDiskScriptFor(diskName))
+				res, execErr := rvm.Exec(ctx, "sh", "-c", growRootDiskScript)
 				cancel()
 				closeErr := rvm.Close()
+				gf.Close()
 				if execErr != nil || res.ExitCode != 0 {
 					msg := ""
 					if execErr != nil {
@@ -428,9 +466,8 @@ func startMachine(dataDir, imagePath string, allowNetwork bool, memoryMB, diskGB
 
 		// Attach rootfs.img as a native guest block device (/dev/wdb). The
 		// kernel's block driver reads/writes the host file through ReadAt/
-		// WriteAt directly, skipping the p9/hostfs file protocol that a
-		// loop-backed ext4 image over a hostfs mount would pay on every IO.
-		blockDiskPath := filepath.Join(dataDir, diskName)
+		// WriteAt directly, skipping the p9/hostfs file protocol.
+		blockDiskPath := diskPath
 		df, openErr := os.OpenFile(blockDiskPath, os.O_RDWR, 0)
 		if openErr != nil {
 			cleanup()

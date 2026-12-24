@@ -21,7 +21,7 @@
 
 ## 数据
 
-- 系统盘、已装软件：Alpine 保存在 `rootfs.img`，Debian 保存在 `rootfs-debian.img`，重启保留，切换镜像互不影响
+- 系统盘、已装软件：Alpine 保存在 `rootfs.img`，Debian 保存在 `rootfs-debian.img`，重启保留，切换镜像互不影响；镜像放在 App 私有目录的 `golinux/disks/` 下，作为原生块设备 `/dev/wdb` 挂载，不经过 `/data` 的 9p
 - `/data`：共享目录，重启保留
 - `/tmp` 和运行中的进程：重启不保留
 - 卸载 App 会删除全部数据
