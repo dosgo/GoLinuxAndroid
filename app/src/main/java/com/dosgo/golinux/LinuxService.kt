@@ -46,7 +46,7 @@ class LinuxService : Service() {
             if (destroyed) return
             worker.execute {
                 try {
-                    if (diskMode && vmActive && Mobile.isRunning()) Mobile.exec("sync")
+                    if (diskMode && vmActive && Mobile.isRunning()) Mobile.syncDisk()
                 } catch (_: Throwable) {
                 }
                 if (!destroyed && vmActive) mainHandler.postDelayed(this, SYNC_INTERVAL_MS)

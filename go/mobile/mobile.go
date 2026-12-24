@@ -499,6 +499,20 @@ func Exec(command string) (string, error) {
 	return out, nil
 }
 
+// SyncDisk flushes the root disk file to the host's storage on the host side.
+// The guest's block writes already reach this file when each request returns,
+// so flushing the file's page cache here takes the place of the periodic
+// guest `sync` without starting a process inside the guest.
+func SyncDisk() error {
+	mu.Lock()
+	f := rootDiskFile
+	mu.Unlock()
+	if f == nil {
+		return fmt.Errorf("root disk is not attached")
+	}
+	return f.Sync()
+}
+
 // DiskPersistent reports whether the running machine's root filesystem is the
 // persistent ext4 root disk.
 func DiskPersistent() bool {
@@ -577,6 +591,9 @@ func Close() error {
 		imageFile = nil
 	}
 	if rootDiskFile != nil {
+		if err := rootDiskFile.Sync(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 		if err := rootDiskFile.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
