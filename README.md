@@ -60,7 +60,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - `internal/hostfs/dir.go`：宿主拒绝硬链接时退化为复制文件；`chmod` 走 fd 避开 Android 14 seccomp 对 `fchmodat2` 的拦截；创建后补 `chmod`（Android umask）
 - `internal/hostfs`、`internal/hostprog/guest`：构建约束增加 `android/arm64`
 
-`go/go.mod` 里 `github.com/goccy/linuxwasm2go` 的 `replace` 指向 `../build/linuxwasm2go`（不入库）：这是本地用 pithings/unkernel `x86-exp`（`09fd645`）重新生成、打开了 `CONFIG_BPF_SYSCALL=y` 的 unkernel bundle（SMP 配置里的 `CONFIG_BPF_CGDEV_ONLY` 因依赖 `!BPF_SYSCALL` 而关闭），`golinux.aar` 内嵌的就是它；去掉该 `replace` 即回到官方 `linuxwasm2go v0.5.0`（eBPF `bpf(2)` 返回 `EINVAL`）。
+`golinux.aar` 内嵌的是官方 `linuxwasm2go v0.5.0`（SMP 内核，`bpf(2)` 不可用、返回 `EINVAL`；socket filter 可用经典 BPF 的 `SO_ATTACH_FILTER`，不依赖 `BPF_SYSCALL`）。0.12 曾试验性用本地重编的 unkernel bundle 打开 `CONFIG_BPF_SYSCALL=y` 验证 eBPF socket filter UDP 过滤；需要 eBPF 时用 pithings/unkernel `x86-exp`（`09fd645`）加 `CONFIG_BPF_SYSCALL=y`（SMP 配置里的 `CONFIG_BPF_CGDEV_ONLY` 依赖 `!BPF_SYSCALL`，需一并关闭）重编内核，再用 linux-wasm 生成 bundle 并在 `go/go.mod` 加 `replace github.com/goccy/linuxwasm2go => ../build/linuxwasm2go`（`build/` 不入库）。
 
 ## 性能对比
 
