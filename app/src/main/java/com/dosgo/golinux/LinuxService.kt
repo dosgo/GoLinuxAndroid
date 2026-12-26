@@ -11,7 +11,12 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.AtomicFile
 import com.dosgo.golinux.mobile.Mobile
+import dev.gfire.gvx.Gvx
 import java.io.File
+import java.io.FileOutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -37,6 +42,10 @@ class LinuxService : Service() {
     private var busy = false
     private var vmActive = false
     private var destroyed = false
+    private var gvxProcess: Process? = null
+
+    @Volatile
+    private var runningBackend: Backend? = null
 
     @Volatile
     private var diskMode = false
@@ -46,10 +55,14 @@ class LinuxService : Service() {
             if (destroyed) return
             worker.execute {
                 try {
-                    if (diskMode && vmActive && Mobile.isRunning()) Mobile.syncDisk()
+                    if (diskMode && vmActive && runningBackend == Backend.GOLINUX && Mobile.isRunning()) {
+                        Mobile.syncDisk()
+                    }
                 } catch (_: Throwable) {
                 }
-                if (!destroyed && vmActive) mainHandler.postDelayed(this, SYNC_INTERVAL_MS)
+                if (!destroyed && vmActive && runningBackend == Backend.GOLINUX) {
+                    mainHandler.postDelayed(this, SYNC_INTERVAL_MS)
+                }
             }
         }
     }
@@ -69,11 +82,20 @@ class LinuxService : Service() {
             }
             else -> {
                 startForeground(NOTIFY_ID, buildNotification("Linux 正在启动…"))
+                val wantedBackend = getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE).guestBackend()
                 if (!busy && !vmActive) {
                     busy = true
                     startMachine()
                 } else if (vmActive) {
-                    updateNotification(runningNotification())
+                    if (runningBackend != wantedBackend) {
+                        busy = true
+                        worker.execute {
+                            stopVmInternal(stopService = false)
+                            startMachine()
+                        }
+                    } else {
+                        updateNotification(runningNotification())
+                    }
                 }
             }
         }
@@ -87,63 +109,75 @@ class LinuxService : Service() {
         val cpuCount = prefs.guestCpuCount()
         val jitMode = prefs.guestJit()
         val distro = prefs.guestDistro()
+        val backend = prefs.guestBackend()
         imageFile = File(rootDir, distro.imageFile)
         LinuxState.memoryMb = memoryMb
         LinuxState.cpuCount = cpuCount
         LinuxState.jitMode = jitMode
         LinuxState.distro = distro
+        LinuxState.backend = backend
         LinuxState.phase = "starting"
         LinuxState.status = "正在启动"
-        LinuxState.detail = "准备 ext4 根盘并启动 ${distro.title}…"
+        LinuxState.detail = "准备 ${distro.title} 独立根盘并启动 ${backend.label}…"
         LinuxState.sshReady = false
-        LinuxState.log(logLine("开始启动 Linux 虚拟机（${distro.title}）"))
-        updateNotification("正在启动 Linux 虚拟机…")
+        LinuxState.log(logLine("开始启动 Linux 虚拟机（${backend.label} · ${distro.title}）"))
+        updateNotification("正在启动 Linux 虚拟机（${backend.label}）")
 
         worker.execute {
             val t0 = System.currentTimeMillis()
             try {
-                ensureBundledImage(distro)
-                if (Mobile.isRunning()) Mobile.close()
-                LinuxState.detail = "正在启动内核与 ext4 根盘…（内存 ${memoryMb} MB，磁盘 ${diskGb} GB）"
-                Mobile.startWithJITOptions(
-                    dataDir.absolutePath, imageFile.absolutePath, true,
-                    memoryMb.toLong(), diskGb.toLong(), cpuCount.toLong(), jitMode.label,
-                )
-                diskMode = Mobile.diskPersistent()
-                val notice = try {
-                    Mobile.takeNotice()
-                } catch (_: Throwable) {
-                    ""
+                var notice = ""
+                var sshInfo = ""
+                var persistent = true
+                if (backend == Backend.GVX) {
+                    LinuxState.detail = "正在启动 gvx 沙箱与 ext4lite 卷…（内存 ${memoryMb} MB，${cpuCount} vCPU）"
+                    sshInfo = bootGvx(distro, memoryMb, cpuCount)
+                    persistent = true
+                } else {
+                    ensureBundledImage(distro)
+                    if (Mobile.isRunning()) Mobile.close()
+                    LinuxState.detail = "正在启动内核与 ext4 根盘…（内存 ${memoryMb} MB，磁盘 ${diskGb} GB）"
+                    Mobile.startWithJITOptions(
+                        dataDir.absolutePath, imageFile.absolutePath, true,
+                        memoryMb.toLong(), diskGb.toLong(), cpuCount.toLong(), jitMode.label,
+                    )
+                    persistent = Mobile.diskPersistent()
+                    notice = try {
+                        Mobile.takeNotice()
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    runningBackend = Backend.GOLINUX
+                    sshInfo = try {
+                        Mobile.ensureSSH(SSH_LISTEN)
+                    } catch (e: Throwable) {
+                        "SSH 启动失败: ${e.message}"
+                    }
                 }
+                diskMode = persistent
                 val bootMs = System.currentTimeMillis() - t0
+                val diskLabel = when (backend) {
+                    Backend.GVX -> "ext4lite 持久卷"
+                    Backend.GOLINUX -> if (persistent) "ext4 持久化根盘" else "内存根盘"
+                }
                 LinuxState.phase = "running"
                 LinuxState.status = "运行中"
-                LinuxState.detail = "启动 ${bootMs}ms · ${distro.title} · " + if (diskMode) "ext4 持久化根盘" else "内存根盘" +
-                    if (notice.isNotEmpty()) " · $notice" else ""
-                LinuxState.log(logLine("Linux 已启动 (${bootMs}ms, $cpuCount vCPU, ${jitMode.label}, 内存 ${memoryMb} MB, 磁盘 ${diskGb} GB, ${distro.title})"))
+                LinuxState.log(logLine("Linux 已启动 (${bootMs}ms, ${backend.label}, $cpuCount vCPU, 内存 ${memoryMb} MB, 磁盘 ${diskGb} GB, ${distro.title}, $diskLabel)"))
                 if (notice.isNotEmpty()) LinuxState.log(logLine(notice))
-                updateNotification("Linux 运行中 · 正在启动 SSH")
-
-                val sshInfo = try {
-                    Mobile.ensureSSH(SSH_LISTEN)
-                } catch (e: Throwable) {
-                    "SSH 启动失败: ${e.message}"
-                }
                 if (sshInfo.startsWith("SSH 启动失败")) {
                     LinuxState.sshReady = false
-                    LinuxState.detail = "启动 ${bootMs}ms · SSH 未启动"
+                    LinuxState.detail = "启动 ${bootMs}ms · $diskLabel · SSH 未启动"
                     LinuxState.log(logLine(sshInfo))
                     updateNotification("Linux 运行中 · SSH 未启动")
                 } else {
                     LinuxState.sshReady = true
-                    LinuxState.detail = "启动 ${bootMs}ms · ext4 持久化根盘" +
-                        (if (notice.isNotEmpty()) " · $notice" else "") + " · SSH 已就绪"
-                    LinuxState.log(logLine("SSH 已启动: $sshInfo"))
+                    LinuxState.detail = "启动 ${bootMs}ms · $diskLabel · SSH 已就绪"
+                    LinuxState.log(logLine(if (backend == Backend.GVX) "SSH 已就绪: root@*:2224（${distro.gvxVolume}）" else "SSH 已启动: $sshInfo"))
                     updateNotification(runningNotification())
                 }
                 busy = false
                 vmActive = true
-                if (diskMode) {
+                if (backend == Backend.GOLINUX && diskMode) {
                     mainHandler.removeCallbacks(syncRunnable)
                     mainHandler.postDelayed(syncRunnable, SYNC_INTERVAL_MS)
                 }
@@ -160,8 +194,63 @@ class LinuxService : Service() {
                     if (Mobile.isRunning()) Mobile.close()
                 } catch (_: Throwable) {
                 }
+                gvxProcess?.destroyForcibly()
+                gvxProcess = null
+                runningBackend = null
             }
         }
+    }
+
+    private fun ensureGvxImage(distro: GuestDistro): File {
+        val out = File(File(rootDir, "gvx"), distro.gvxAsset)
+        if (out.exists() && out.length() > 0) return out
+        out.parentFile?.mkdirs()
+        val tmp = File(out.parentFile, out.name + ".tmp")
+        try {
+            assets.open(distro.gvxAsset).use { input ->
+                FileOutputStream(tmp).use { output -> input.copyTo(output) }
+            }
+            if (!tmp.renameTo(out)) throw IllegalStateException("无法写入 ${distro.gvxAsset}")
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
+        }
+        return out
+    }
+
+    /** Starts gvx with its own named ext4lite volume; returns an SSH status line. */
+    private fun bootGvx(distro: GuestDistro, memoryMb: Int, cpuCount: Int): String {
+        val oci = ensureGvxImage(distro)
+        // Control socket used by the embedded terminal (librungvx exec -it).
+        val ctrlSock = File(rootDir, "gvx-ctrl.sock")
+        runCatching { ctrlSock.delete() }
+        val args = listOf(
+            "run",
+            "-S", ctrlSock.absolutePath,
+            "--allow-bind-attach",
+            "-m", "${memoryMb}m",
+            "--cpus", cpuCount.toString(),
+            "-p", "0.0.0.0:2224:22",
+            "-rootfs-volume", distro.gvxVolume,
+            "-image", oci.absolutePath,
+            "/usr/sbin/sshd", "-D", "-e",
+        )
+        val proc = Gvx.start(this, args)
+        gvxProcess = proc
+        runningBackend = Backend.GVX
+        val deadline = System.currentTimeMillis() + 45_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (!proc.isAlive) throw IllegalStateException("gvx 进程提前退出（code=${proc.exitValue()}）")
+            try {
+                Socket().use { sock ->
+                    sock.connect(InetSocketAddress("127.0.0.1", 2224), 300)
+                    return "SSH 已就绪: root@*:2224"
+                }
+            } catch (_: Throwable) {
+                Thread.sleep(300)
+            }
+        }
+        return "SSH 启动失败: 等待 2224 端口超时"
     }
 
     private fun ensureBundledImage(distro: GuestDistro) {
@@ -189,12 +278,22 @@ class LinuxService : Service() {
         }
     }
 
-    private fun stopVmInternal() {
+    private fun stopVmInternal(stopService: Boolean = true) {
         mainHandler.removeCallbacks(syncRunnable)
         vmActive = false
         busy = false
         try {
-            if (Mobile.isRunning()) {
+            if (runningBackend == Backend.GVX) {
+                gvxProcess?.let { proc ->
+                    proc.destroy()
+                    try {
+                        if (!proc.waitFor(3, TimeUnit.SECONDS)) proc.destroyForcibly()
+                    } catch (_: Throwable) {
+                        proc.destroyForcibly()
+                    }
+                }
+                gvxProcess = null
+            } else if (Mobile.isRunning()) {
                 try {
                     Mobile.exec("sync")
                 } catch (_: Throwable) {
@@ -205,17 +304,21 @@ class LinuxService : Service() {
             LinuxState.log(logLine("停止时出错: ${t.message ?: t.javaClass.simpleName}"))
         }
         diskMode = false
+        runningBackend = null
         LinuxState.resetToStopped()
         LinuxState.log(logLine("虚拟机已停止"))
-        mainHandler.post {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        if (stopService) {
+            mainHandler.post {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
         }
     }
 
     private fun runningNotification(): String {
         val ip = localIpv4()
-        return if (ip != null) "Linux 运行中 · SSH root@$ip:2224" else "Linux 运行中 · SSH :2224"
+        val addr = if (ip != null) "root@$ip:2224" else ":2224"
+        return "Linux 运行中 (${LinuxState.backend.label}) · SSH $addr"
     }
 
     private fun createChannel() {
@@ -261,16 +364,7 @@ class LinuxService : Service() {
         destroyed = true
         mainHandler.removeCallbacksAndMessages(null)
         worker.execute {
-            try {
-                if (Mobile.isRunning()) {
-                    try {
-                        Mobile.exec("sync")
-                    } catch (_: Throwable) {
-                    }
-                    Mobile.close()
-                }
-            } catch (_: Throwable) {
-            }
+            stopVmInternal(stopService = false)
         }
         worker.shutdown()
         if (vmActive) {

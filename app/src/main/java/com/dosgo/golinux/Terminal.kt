@@ -64,6 +64,7 @@ private class GolinuxTerminalSession(
     env: Array<String>?,
     transcriptRows: Int,
     client: TerminalSessionClient,
+    private val resizeGuest: Boolean = true,
 ) : TerminalSession(shellPath, cwd, args, env, transcriptRows, client) {
     private var lastColumns = -1
     private var lastRows = -1
@@ -74,7 +75,7 @@ private class GolinuxTerminalSession(
             lastColumns = columns
             lastRows = rows
             resizeExecutor.execute {
-                runCatching { Mobile.resizeTerminal(rows.toLong(), columns.toLong()) }
+                runCatching { if (resizeGuest) Mobile.resizeTerminal(rows.toLong(), columns.toLong()) }
             }
         }
     }
@@ -106,7 +107,7 @@ internal fun TerminalScreen(ui: UiState, visible: Boolean = true, modifier: Modi
         }
         return
     }
-
+    val gvxMode = ui.backend == Backend.GVX
     val main = remember { Handler(Looper.getMainLooper()) }
     val io = remember { Executors.newSingleThreadExecutor() }
     var status by remember { mutableStateOf("正在连接…") }
@@ -333,15 +334,16 @@ internal fun TerminalScreen(ui: UiState, visible: Boolean = true, modifier: Modi
     DisposableEffect(view, reconnectKey) {
         status = "正在连接…"
         disconnected = false
-        val bridge = File(context.applicationInfo.nativeLibraryDir, "libgolinux-bridge.so")
         val sockDir = File(context.filesDir, "golinux").apply { mkdirs() }
         val sockPath = File(sockDir, "terminal.sock").absolutePath
         io.execute {
             var error: Throwable? = null
-            try {
-                Mobile.startTerminalSocket(sockPath)
-            } catch (t: Throwable) {
-                error = t
+            if (!gvxMode) {
+                try {
+                    Mobile.startTerminalSocket(sockPath)
+                } catch (t: Throwable) {
+                    error = t
+                }
             }
             main.post {
                 if (error != null) {
@@ -349,14 +351,46 @@ internal fun TerminalScreen(ui: UiState, visible: Boolean = true, modifier: Modi
                     disconnected = true
                 } else {
                     val sess = runCatching {
-                        GolinuxTerminalSession(
-                            bridge.absolutePath,
-                            sockDir.absolutePath,
-                            arrayOf(bridge.absolutePath, sockPath),
-                            null,
-                            2000,
-                            sessionClient,
-                        )
+                        if (gvxMode) {
+                            // gvx: run `librungvx exec -it` inside the Termux PTY; the
+                            // control socket belongs to the running gvx container.
+                            val gvxBin = File(context.applicationInfo.nativeLibraryDir, "librungvx.so")
+                            val ctrlSock = File(sockDir, "gvx-ctrl.sock")
+                            val shell = if (ui.distro == GuestDistro.ALPINE) "/bin/sh" else "/bin/bash"
+                            val env = arrayOf(
+                                "HOME=${context.filesDir.absolutePath}",
+                                "TMPDIR=${context.cacheDir.absolutePath}",
+                                "XDG_CACHE_HOME=${context.cacheDir.absolutePath}",
+                                "XDG_DATA_HOME=${context.filesDir.absolutePath}",
+                                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                                "TERM=xterm-256color",
+                                "LANG=C.UTF-8",
+                            )
+                            GolinuxTerminalSession(
+                                gvxBin.absolutePath,
+                                context.filesDir.absolutePath,
+                                arrayOf(
+                                    gvxBin.absolutePath,
+                                    "exec", "-S", ctrlSock.absolutePath,
+                                    "-i", "-t", "-w", "/root",
+                                    shell, "-l",
+                                ),
+                                env,
+                                2000,
+                                sessionClient,
+                                resizeGuest = false,
+                            )
+                        } else {
+                            val bridge = File(context.applicationInfo.nativeLibraryDir, "libgolinux-bridge.so")
+                            GolinuxTerminalSession(
+                                bridge.absolutePath,
+                                sockDir.absolutePath,
+                                arrayOf(bridge.absolutePath, sockPath),
+                                null,
+                                2000,
+                                sessionClient,
+                            )
+                        }
                     }.onFailure {
                         status = "启动终端失败: ${it.message}"
                         disconnected = true

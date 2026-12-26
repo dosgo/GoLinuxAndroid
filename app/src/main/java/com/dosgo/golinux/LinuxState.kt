@@ -6,6 +6,17 @@ import java.util.concurrent.CopyOnWriteArrayList
 internal const val KEY_CPU_COUNT = "cpu_count"
 internal const val KEY_JIT_MODE = "jit_mode"
 internal const val KEY_GUEST_DISTRO = "guest_distro"
+internal const val KEY_BACKEND = "backend"
+
+internal enum class Backend(val label: String, val summary: String) {
+    GOLINUX("go-linux", "BasicBlockJIT · 可运行 wasm 内核与 arm64 用户态"),
+    GVX("gvx", "gVisor Sentry + systrap · 原生 arm64 ELF64 性能"),
+}
+
+internal fun SharedPreferences.guestBackend(): Backend {
+    val saved = getString(KEY_BACKEND, null)
+    return Backend.entries.firstOrNull { it.name == saved } ?: Backend.GOLINUX
+}
 
 internal enum class GuestJit(val label: String) {
     BASIC_BLOCK("BasicBlockJIT"),
@@ -33,6 +44,8 @@ internal enum class GuestDistro(
     val asset: String,
     val imageFile: String,
     val rootDisk: String,
+    val gvxAsset: String,
+    val gvxVolume: String,
 ) {
     ALPINE(
         id = "alpine",
@@ -42,6 +55,8 @@ internal enum class GuestDistro(
         asset = "alpine.img",
         imageFile = "alpine-e2fsprogs.img",
         rootDisk = "rootfs.img",
+        gvxAsset = "gvx-alpine-oci.tar",
+        gvxVolume = "golinux-alpine",
     ),
     DEBIAN(
         id = "debian",
@@ -51,6 +66,8 @@ internal enum class GuestDistro(
         asset = "debian.img.gz",
         imageFile = "debian-e2fsprogs.img",
         rootDisk = "rootfs-debian.img",
+        gvxAsset = "gvx-debian-oci.tar",
+        gvxVolume = "golinux-debian",
     ),
 }
 
@@ -86,6 +103,9 @@ object LinuxState {
 
     @Volatile
     internal var distro: GuestDistro = GuestDistro.ALPINE
+
+    @Volatile
+    internal var backend: Backend = Backend.GOLINUX
 
     val logLines = CopyOnWriteArrayList<String>()
 

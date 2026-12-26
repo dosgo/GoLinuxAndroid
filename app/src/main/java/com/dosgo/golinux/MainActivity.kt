@@ -190,6 +190,7 @@ internal data class UiState(
     val cpuCount: Int,
     val jitMode: GuestJit,
     val distro: GuestDistro,
+    val backend: Backend,
     val ipAddress: String?,
 )
 
@@ -213,15 +214,21 @@ private fun readUi(context: Context): UiState {
     val active = LinuxState.phase == "running" || LinuxState.phase == "starting"
     val effectiveMemoryMb = if (active && LinuxState.memoryMb > 0) LinuxState.memoryMb else prefMemoryMb
     val distro = if (active) LinuxState.distro else prefs.guestDistro()
-    val rootfs = File(File(File(context.filesDir, "golinux"), "disks"), distro.rootDisk)
+    val backend = if (active) LinuxState.backend else prefs.guestBackend()
+    val rootfs = if (backend == Backend.GVX) {
+        findGvxVolume(context, distro.gvxVolume)
+    } else {
+        File(File(File(context.filesDir, "golinux"), "disks"), distro.rootDisk)
+    }
     var usedBytes = 0L
     var totalBytes = 0L
-    if (rootfs.exists()) {
+    if (rootfs != null && rootfs.exists()) {
         try {
             val st = Os.stat(rootfs.absolutePath)
             usedBytes = st.st_blocks * 512L
             totalBytes = st.st_size
         } catch (_: Throwable) {
+            usedBytes = rootfs.length()
             totalBytes = rootfs.length()
         }
     }
@@ -237,8 +244,20 @@ private fun readUi(context: Context): UiState {
         cpuCount = if (active) LinuxState.cpuCount else prefs.guestCpuCount(),
         jitMode = if (active) LinuxState.jitMode else prefs.guestJit(),
         distro = distro,
+        backend = backend,
         ipAddress = localIpv4(),
     )
+}
+
+private fun findGvxVolume(context: Context, name: String): File? {
+    val fileName = "$name.ext4"
+    val roots = listOf(context.filesDir, context.cacheDir)
+    for (root in roots) {
+        root.walkTopDown().maxDepth(4).forEach { f ->
+            if (f.isFile && f.name == fileName) return f
+        }
+    }
+    return null
 }
 
 private fun startVm(context: Context) {
@@ -271,6 +290,7 @@ private fun GoLinuxApp() {
     var memoryPref by remember { mutableIntStateOf(prefs.getInt(KEY_MEMORY_MB, DEFAULT_MEMORY_MB)) }
     var diskPref by remember { mutableIntStateOf(prefs.getInt(KEY_DISK_GB, DEFAULT_DISK_GB)) }
     var distroPref by remember { mutableStateOf(prefs.guestDistro()) }
+    var backendPref by remember { mutableStateOf(prefs.guestBackend()) }
     var tab by remember { mutableIntStateOf(0) }
     // Mount the terminal lazily on first visit, then keep it mounted so the
     // guest PTY shell is not torn down and recreated on every tab switch.
@@ -336,8 +356,8 @@ private fun GoLinuxApp() {
                             NavigationBarItem(
                                 selected = tab == 1,
                                 onClick = { tab = 1 },
-                                icon = { Icon(Icons.Rounded.Settings, contentDescription = "设置") },
-                                label = { Text("设置") },
+                                icon = { Icon(Icons.Rounded.Terminal, contentDescription = "终端") },
+                                label = { Text("终端") },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -347,8 +367,8 @@ private fun GoLinuxApp() {
                             NavigationBarItem(
                                 selected = tab == 2,
                                 onClick = { tab = 2 },
-                                icon = { Icon(Icons.Rounded.Terminal, contentDescription = "终端") },
-                                label = { Text("终端") },
+                                icon = { Icon(Icons.Rounded.Settings, contentDescription = "设置") },
+                                label = { Text("设置") },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -359,11 +379,11 @@ private fun GoLinuxApp() {
                     }
                 ) { innerPadding ->
                     Box(modifier = Modifier.fillMaxSize()) {
-                        if (tab == 2 && !terminalMounted) terminalMounted = true
+                        if (tab == 1 && !terminalMounted) terminalMounted = true
                         if (terminalMounted) {
                             TerminalScreen(
                                 ui = ui,
-                                visible = tab == 2,
+                                visible = tab == 1,
                                 modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding),
                             )
                         }
@@ -381,13 +401,29 @@ private fun GoLinuxApp() {
                                     onCopyLogs = { copyText(context, "GoLinux 日志", buildLogText()) },
                                 )
                             }
-                        } else if (tab == 1) {
+                        } else if (tab == 2) {
                             Surface(
                                 modifier = Modifier.fillMaxSize().swallowPointer(),
                                 color = MaterialTheme.colorScheme.background,
                             ) {
                                 SettingsScreen(
                             ui = ui,
+                            backendPref = backendPref,
+                            onBackendChange = { value ->
+                                backendPref = value
+                                prefs.edit().putString(KEY_BACKEND, value.name).apply()
+                                val running = ui.phase == "running" || ui.phase == "starting"
+                                if (running) {
+                                    // LinuxService watches the preference on the next START intent
+                                    // and restarts with the selected backend automatically.
+                                    startVm(context)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (running) "正在切换到 ${value.label}…" else "后端已设为 ${value.label}",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
                             distroPref = distroPref,
                             onDistroChange = { value ->
                                 distroPref = value
@@ -436,12 +472,18 @@ private fun GoLinuxApp() {
                                     Toast.makeText(context, "请先停止虚拟机", Toast.LENGTH_SHORT).show()
                                 } else {
                                     val distro = prefs.guestDistro()
-                                    val rootfs = File(File(File(context.filesDir, "golinux"), "disks"), distro.rootDisk)
-                                    val marker = File(rootfs.parentFile, distro.rootDisk + ".needresize")
-                                    val deleted = if (rootfs.exists()) rootfs.delete() else true
-                                    marker.delete()
+                                    val backend = prefs.guestBackend()
+                                    val rootfs = if (backend == Backend.GVX) {
+                                        findGvxVolume(context, distro.gvxVolume)
+                                    } else {
+                                        File(File(File(context.filesDir, "golinux"), "disks"), distro.rootDisk)
+                                    }
+                                    val marker = rootfs?.parentFile?.let { File(it, rootfs.name + ".needresize") }
+                                    val deleted = if (rootfs != null && rootfs.exists()) rootfs.delete() else true
+                                    marker?.delete()
+                                    val name = rootfs?.name ?: distro.gvxVolume + ".ext4"
                                     LinuxState.log(
-                                        timestamp() + if (deleted) "已清除根盘 ${distro.rootDisk}（${distro.title}）" else "清除根盘失败"
+                                        timestamp() + if (deleted) "已清除${backend.label}根盘 $name（${distro.title}）" else "清除根盘失败"
                                     )
                                     Toast.makeText(
                                         context,
@@ -633,7 +675,10 @@ private fun HomeScreen(
         item { LogCard(ui.logs, onCopyLogs) }
         item {
             Text(
-                "ext4 根盘直接写入手机闪存，重启后 /usr、/etc、/var 保留；/tmp 不保留。",
+                if (ui.backend == Backend.GVX)
+                    "gvx 独立 ext4lite 卷自动增长，重启后 /usr、/etc、/var 保留；切换后端需重新安装软件。"
+                else
+                    "ext4 根盘直接写入手机闪存，重启后 /usr、/etc、/var 保留；/tmp 不保留。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
@@ -853,7 +898,9 @@ private fun StatsRow(ui: UiState) {
             icon = Icons.Rounded.Storage,
             value = used,
             label = "根盘占用",
-            sub = if (ui.rootfsTotalGb > 0) String.format(Locale.US, "共 %.0f GB · ext4", ui.rootfsTotalGb) else "首次启动创建",
+            sub = if (ui.backend == Backend.GVX) "ext4lite 卷 · 自动增长"
+                  else if (ui.rootfsTotalGb > 0) String.format(Locale.US, "共 %.0f GB · ext4", ui.rootfsTotalGb)
+                  else "首次启动创建",
         )
         StatCard(
             modifier = Modifier.weight(1f),
@@ -1135,6 +1182,8 @@ private fun LogCard(logs: List<String>, onCopyLogs: () -> Unit) {
 @Composable
 private fun SettingsScreen(
     ui: UiState,
+    backendPref: Backend,
+    onBackendChange: (Backend) -> Unit,
     distroPref: GuestDistro,
     onDistroChange: (GuestDistro) -> Unit,
     memoryPref: Int,
@@ -1163,7 +1212,7 @@ private fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("清除根盘数据？") },
-            text = { Text("将删除 ${ui.distro.rootDisk}（${ui.distro.title}）及其中安装的所有软件和配置（/data 目录不受影响）。下次启动会重新创建一个空的根盘。") },
+            text = { Text("将删除当前后端 ${ui.backend.label} 下 ${ui.distro.title} 的根盘及其中安装的所有软件和配置。下次启动会重新创建一个空盘；另一个后端和发行版的根盘不受影响。") },
             confirmButton = {
                 TextButton(onClick = {
                     showClearDialog = false
@@ -1197,6 +1246,42 @@ private fun SettingsScreen(
                     "虚拟机配置与存储管理",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        item {
+            SettingsCard(title = "运行后端") {
+                Backend.entries.forEach { backend ->
+                    val selected = backendPref == backend
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { onBackendChange(backend) },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                backend.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                backend.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        RadioButton(selected = selected, onClick = null)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "两个后端各自使用独立的根盘与已安装软件，切换时会自动重启并保留各自数据；切到另一个后端需重新安装软件。两边都复用同一个 SSH 端口 2224 与 root/golinux 密码。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp,
                 )
             }
         }
@@ -1261,19 +1346,21 @@ private fun SettingsScreen(
             }
         }
 
-        item {
-            SettingsCard(title = "JIT") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(GuestJit.BASIC_BLOCK.label, modifier = Modifier.weight(1f))
+        if (backendPref == Backend.GOLINUX) {
+            item {
+                SettingsCard(title = "JIT") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(GuestJit.BASIC_BLOCK.label, modifier = Modifier.weight(1f))
+                    }
+                    Text(
+                        "多 vCPU 使用 BasicBlockJIT（基础块 JIT），启动时生效。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Text(
-                    "多 vCPU 使用 BasicBlockJIT（基础块 JIT），启动时生效。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
 
@@ -1303,6 +1390,14 @@ private fun SettingsScreen(
 
         item {
             SettingsCard(title = "磁盘") {
+                if (backendPref == Backend.GVX) {
+                    Text(
+                        "gvx 使用独立的 ext4lite 持久卷（${ui.distro.gvxVolume}），按 16 MiB 步进自动增长，随实际安装量占用空间，无需手动设定上限或扩缩盘。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 18.sp,
+                    )
+                } else {
                 DISK_OPTIONS_GB.forEachIndexed { index, gb ->
                     if (index > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1324,16 +1419,28 @@ private fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 18.sp,
                 )
+                }
             }
         }
 
         item {
             SettingsCard(title = "虚拟机") {
+                InfoRow("后端", ui.backend.label)
                 InfoRow("Linux 发行版", "${ui.distro.title}（${ui.distro.tag}）")
-                InfoRow("内核", "Linux 7.3.8 aarch64")
+                InfoRow("内核", if (ui.backend == Backend.GVX) "gVisor Sentry (systrap)" else "Linux 7.3.8 aarch64")
                 InfoRow("内存", if (running) memoryLabel(ui.memoryMb) else memoryLabel(memoryPref))
-                InfoRow("处理器", "${if (running) ui.cpuCount else cpuPref} vCPU · ${if (running) ui.jitMode.label else jitPref.label}")
-                InfoRow("根盘", if (ui.rootfsTotalGb > 0) "${String.format(Locale.US, "%.0f", ui.rootfsTotalGb)} GB ext4（${ui.distro.rootDisk}）" else "${diskPref} GB ext4（首次启动创建）")
+                InfoRow("处理器", "${if (running) ui.cpuCount else cpuPref} vCPU · ${if (ui.backend == Backend.GVX) "原生执行" else (if (running) ui.jitMode.label else jitPref.label)}")
+                InfoRow(
+                    "根盘",
+                    if (ui.backend == Backend.GVX) {
+                        if (ui.rootfsTotalGb > 0) "ext4lite 卷（${ui.distro.gvxVolume}，${String.format(Locale.US, "%.1f", ui.rootfsUsedMb / 1024.0)} GB）"
+                        else "ext4lite 卷（${ui.distro.gvxVolume}，首次启动创建）"
+                    } else if (ui.rootfsTotalGb > 0) {
+                        "${String.format(Locale.US, "%.0f", ui.rootfsTotalGb)} GB ext4（${ui.distro.rootDisk}）"
+                    } else {
+                        "${diskPref} GB ext4（首次启动创建）"
+                    }
+                )
                 InfoRow("SSH", "启动后自动开启 · 端口 2224")
                 InfoRow("启动方式", "手动启动 · 前台服务保活")
             }
@@ -1401,12 +1508,12 @@ private fun SettingsScreen(
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text(
-                            "GoLinux BasicBlock",
+                            "GoLinux ${ui.backend.label}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            "go-linux · Alpine / Debian · ext4 持久根盘",
+                            "go-linux / gvx · Alpine / Debian · 独立持久根盘",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

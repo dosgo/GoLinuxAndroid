@@ -20,10 +20,10 @@ android {
 
     defaultConfig {
         applicationId = "com.dosgo.golinux"
-        minSdk = 26
+        minSdk = 30
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.9-jit"
+        versionCode = 10
+        versionName = "0.10-gvx"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -45,6 +45,9 @@ android {
     }
 
     packaging {
+        dex {
+            useLegacyPackaging = true
+        }
         jniLibs {
             useLegacyPackaging = true
         }
@@ -54,6 +57,8 @@ android {
 dependencies {
     // Built by scripts/build-aar.sh (gomobile bind ... -o app/libs/golinux.aar ./mobile)
     implementation(files("libs/golinux.aar"))
+    // Official gfire-sigs/gvx Android SDK (librungvx.so + dev.gfire.gvx.Gvx)
+    implementation(files("libs/gvx-android.aar"))
     implementation(project(":terminal-view"))
     implementation(project(":terminal-emulator"))
 
