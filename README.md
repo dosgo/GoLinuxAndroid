@@ -60,6 +60,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - `internal/hostfs/dir.go`：宿主拒绝硬链接时退化为复制文件；`chmod` 走 fd 避开 Android 14 seccomp 对 `fchmodat2` 的拦截；创建后补 `chmod`（Android umask）
 - `internal/hostfs`、`internal/hostprog/guest`：构建约束增加 `android/arm64`
 
+`go/go.mod` 里 `github.com/goccy/linuxwasm2go` 的 `replace` 指向 `../build/linuxwasm2go`（不入库）：这是本地用 pithings/unkernel `x86-exp`（`09fd645`）重新生成、打开了 `CONFIG_BPF_SYSCALL=y` 的 unkernel bundle（SMP 配置里的 `CONFIG_BPF_CGDEV_ONLY` 因依赖 `!BPF_SYSCALL` 而关闭），`golinux.aar` 内嵌的就是它；去掉该 `replace` 即回到官方 `linuxwasm2go v0.5.0`（eBPF `bpf(2)` 返回 `EINVAL`）。
+
 ## 性能对比
 
 同一台手机（2602BRT18C），用仓库根目录的 `bench.sh` 在各自 guest 内运行。
