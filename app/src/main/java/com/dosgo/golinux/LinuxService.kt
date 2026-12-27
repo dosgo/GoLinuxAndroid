@@ -39,6 +39,9 @@ class LinuxService : Service() {
     private lateinit var dataDir: File
     private lateinit var imageFile: File
 
+    /** Shared ext4lite root disk used by both go-linux and gvx. */
+    private lateinit var sharedDiskFile: File
+
     private var busy = false
     private var vmActive = false
     private var destroyed = false
@@ -111,6 +114,10 @@ class LinuxService : Service() {
         val distro = prefs.guestDistro()
         val backend = prefs.guestBackend()
         imageFile = File(rootDir, distro.imageFile)
+        // go-linux keeps its writable root overlay at <rootDir>/disks/<distro.rootDisk>.
+        // gvx mounts the very same file as its -rootfs-volume, so installed packages
+        // and user files survive backend switches.
+        sharedDiskFile = File(File(rootDir, "disks"), distro.rootDisk)
         LinuxState.memoryMb = memoryMb
         LinuxState.cpuCount = cpuCount
         LinuxState.jitMode = jitMode
@@ -126,12 +133,24 @@ class LinuxService : Service() {
         worker.execute {
             val t0 = System.currentTimeMillis()
             try {
+                // Flipping the superblock bit is safe only when no backend holds the disk.
+                awaitBackendStopped()
+                val sharedDisk = ensureSharedDisk(distro)
+                val probe = Ext4InlineGuard.probe(sharedDisk)
+                val wantInline = backend == Backend.GVX
+                if (probe.needsFsck) {
+                    LinuxState.log(logLine("警告: 共享盘 ${sharedDisk.name} 上次非正常卸载，建议先执行 e2fsck"))
+                }
+                val flipped = Ext4InlineGuard.ensure(sharedDisk, wantInline)
+                LinuxState.log(logLine("共享盘 ${sharedDisk.name}: inline_data=${probe.inlineData} → $wantInline" +
+                    if (flipped) "（已翻转）" else "（无需翻转）"))
+
                 var notice = ""
                 var sshInfo = ""
                 var persistent = true
                 if (backend == Backend.GVX) {
-                    LinuxState.detail = "正在启动 gvx 沙箱与 ext4lite 卷…（内存 ${memoryMb} MB，${cpuCount} vCPU）"
-                    sshInfo = bootGvx(distro, memoryMb, cpuCount)
+                    LinuxState.detail = "正在启动 gvx 沙箱与共享 ext4lite 卷…（内存 ${memoryMb} MB，${cpuCount} vCPU）"
+                    sshInfo = bootGvx(distro, memoryMb, cpuCount, sharedDisk)
                     persistent = true
                 } else {
                     ensureBundledImage(distro)
@@ -172,7 +191,7 @@ class LinuxService : Service() {
                 } else {
                     LinuxState.sshReady = true
                     LinuxState.detail = "启动 ${bootMs}ms · $diskLabel · SSH 已就绪"
-                    LinuxState.log(logLine(if (backend == Backend.GVX) "SSH 已就绪: root@*:2224（${distro.gvxVolume}）" else "SSH 已启动: $sshInfo"))
+                    LinuxState.log(logLine(if (backend == Backend.GVX) "SSH 已就绪: root@*:2224（${sharedDiskFile.name}）" else "SSH 已启动: $sshInfo"))
                     updateNotification(runningNotification())
                 }
                 busy = false
@@ -218,8 +237,67 @@ class LinuxService : Service() {
         return out
     }
 
-    /** Starts gvx with its own named ext4lite volume; returns an SSH status line. */
-    private fun bootGvx(distro: GuestDistro, memoryMb: Int, cpuCount: Int): String {
+    /**
+     * Ensures the shared root disk exists in GVXIP-002 ext4lite geometry.
+     * gvx formats an empty file into that profile on first open; go-linux can
+     * then mount the same file (with inline_data cleared) as its ext4 root overlay.
+     */
+    private fun ensureSharedDisk(distro: GuestDistro): File {
+        val disk = sharedDiskFile
+        disk.parentFile?.mkdirs()
+        if (disk.exists() && disk.length() == 0L) {
+            disk.delete()
+        }
+        if (disk.exists() && disk.length() > 0) {
+            val probe = runCatching { Ext4InlineGuard.probe(disk) }.getOrNull()
+            if (probe?.isGvxProfile == true) return disk
+            // Legacy ext4 disk from an older build: keep it, do not silently destroy data.
+            val backup = File(disk.parentFile, "${disk.name}.legacy-${System.currentTimeMillis()}")
+            if (!disk.renameTo(backup)) {
+                throw IllegalStateException("旧共享盘格式不兼容且无法备份: ${disk.name}")
+            }
+            LinuxState.log(logLine("旧格式根盘已备份为 ${backup.name}，将重建 GVXIP-002 共享盘（旧数据未自动迁移）"))
+        }
+        LinuxState.detail = "正在初始化共享 ext4lite 根盘…"
+        val oci = ensureGvxImage(distro)
+        if (!disk.exists() && !disk.createNewFile()) {
+            throw IllegalStateException("无法创建共享盘: ${disk.absolutePath}")
+        }
+        val proc = Gvx.start(this, listOf(
+            "run",
+            "-rootfs-volume", disk.absolutePath,
+            "-image", oci.absolutePath,
+            "/bin/true",
+        ))
+        if (!proc.waitFor(120, TimeUnit.SECONDS)) {
+            proc.destroyForcibly()
+            throw IllegalStateException("共享盘格式化超时")
+        }
+        if (proc.exitValue() != 0) {
+            throw IllegalStateException("共享盘格式化失败（code=${proc.exitValue()}）")
+        }
+        val probe = Ext4InlineGuard.probe(disk)
+        if (!probe.isGvxProfile) {
+            throw IllegalStateException("共享盘格式化后仍不是 GVXIP-002（incompat=0x${probe.incompat.toString(16)}）")
+        }
+        LinuxState.log(logLine("已创建共享 ext4lite 根盘 ${disk.name}（GVXIP-002）"))
+        return disk
+    }
+
+    /** Waits until any previously running backend has fully released the disk. */
+    private fun awaitBackendStopped() {
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (System.currentTimeMillis() < deadline) {
+            val gvxAlive = gvxProcess?.isAlive == true
+            val goAlive = runCatching { Mobile.isRunning() }.getOrDefault(false)
+            if (!gvxAlive && !goAlive) return
+            Thread.sleep(100)
+        }
+        throw IllegalStateException("旧后端未完全退出，拒绝翻转共享盘 feature 位")
+    }
+
+    /** Starts gvx on the shared ext4lite root disk; returns an SSH status line. */
+    private fun bootGvx(distro: GuestDistro, memoryMb: Int, cpuCount: Int, sharedDisk: File): String {
         val oci = ensureGvxImage(distro)
         // Control socket used by the embedded terminal (librungvx exec -it).
         val ctrlSock = File(rootDir, "gvx-ctrl.sock")
@@ -231,7 +309,7 @@ class LinuxService : Service() {
             "-m", "${memoryMb}m",
             "--cpus", cpuCount.toString(),
             "-p", "0.0.0.0:2224:22",
-            "-rootfs-volume", distro.gvxVolume,
+            "-rootfs-volume", sharedDisk.absolutePath,
             "-image", oci.absolutePath,
             "/usr/sbin/sshd", "-D", "-e",
         )
@@ -287,7 +365,10 @@ class LinuxService : Service() {
                 gvxProcess?.let { proc ->
                     proc.destroy()
                     try {
-                        if (!proc.waitFor(3, TimeUnit.SECONDS)) proc.destroyForcibly()
+                        if (!proc.waitFor(3, TimeUnit.SECONDS)) {
+                            proc.destroyForcibly()
+                            proc.waitFor(2, TimeUnit.SECONDS)
+                        }
                     } catch (_: Throwable) {
                         proc.destroyForcibly()
                     }

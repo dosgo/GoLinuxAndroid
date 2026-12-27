@@ -22,8 +22,8 @@ android {
         applicationId = "com.dosgo.golinux"
         minSdk = 30
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.15-gvx"
+        versionCode = 16
+        versionName = "0.16-shared"
         ndk {
             abiFilters += "arm64-v8a"
         }

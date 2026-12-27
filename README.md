@@ -26,6 +26,17 @@
 - `/tmp` 和运行中的进程：重启不保留
 - 卸载 App 会删除全部数据
 
+## 双后端共享根盘
+
+设置页可切换 `go-linux` 与 `gvx` 后端，两者共用 `golinux/disks/` 下的**同一份** ext4 根盘（Alpine 为 `rootfs.img`，Debian 为 `rootfs-debian.img`），切换后端已装软件与用户文件保留。
+
+共享盘统一为 gvx ext4lite 的 GVXIP-002 profile。ext4lite 要求 `INCOMPAT_INLINE_DATA (0x8000)` 置位，但自身不解析 inline 目录；原生 Linux 内核看到该位则会把小目录写成 inline 目录。因此 `LinuxService` 在停掉旧后端并确认进程完全退出后，按目标后端离线翻转 superblock 偏移 1120 的这一位：
+
+- 启动 `gvx` 前置 1（满足 ext4lite `checkSuperblock()`）
+- 启动 `go-linux` 前清 0（避免内核写 inline 目录）
+
+首次运行由 gvx 将空盘格式化为 GVXIP-002；旧版默认 `mkfs.ext4` 盘会自动备份为 `*.legacy-<时间戳>`，数据不自动迁移。异常强杀后日志会提示先执行 `e2fsck`。
+
 ## 构建
 
 仓库已包含 AAR，可直接执行 `./gradlew :app:assembleDebug`，Windows 使用 `gradlew.bat :app:assembleDebug`。
