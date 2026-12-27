@@ -1278,7 +1278,7 @@ private fun SettingsScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "两个后端各自使用独立的根盘与已安装软件，切换时会自动重启并保留各自数据；切到另一个后端需重新安装软件。两边都复用同一个 SSH 端口 2224 与 root/golinux 密码。",
+                    "两个后端共用同一份 ext4 根盘（GVXIP-002 格式），切换时自动重启并翻转 inline_data 特性位，已安装软件与用户文件互通；旧版根盘会自动备份为 *.legacy-*。两边都复用同一个 SSH 端口 2224 与 root/golinux 密码。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 18.sp,

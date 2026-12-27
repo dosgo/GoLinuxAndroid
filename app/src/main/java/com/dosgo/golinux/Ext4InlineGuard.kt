@@ -24,7 +24,7 @@ internal object Ext4InlineGuard {
     private const val OFF_INCOMPAT = 0x60L  // absolute 1120
     private const val EXT4_MAGIC = 0xEF53
     private const val INCOMPAT_INLINE_DATA = 0x8000
-    private const val INCOMPAT_PROFILE = 0x0052 // GVXIP-002 with inline_data cleared
+    private const val INCOMPAT_PROFILE = 0x00d2 // GVXIP-002 (filetype|meta_bg|extents|64bit) with inline_data cleared
     private const val STATE_ERROR = 0x0002
 
     data class Probe(
