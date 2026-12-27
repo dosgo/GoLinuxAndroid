@@ -290,7 +290,17 @@ class LinuxService : Service() {
         while (System.currentTimeMillis() < deadline) {
             val gvxAlive = gvxProcess?.isAlive == true
             val goAlive = runCatching { Mobile.isRunning() }.getOrDefault(false)
-            if (!gvxAlive && !goAlive) return
+            if (!gvxAlive && !goAlive) {
+                // 首次启动时共享盘还不存在，无需等待。
+                if (!sharedDiskFile.exists()) return
+                // go-linux 的 Mobile.close() 可能在返回后仍异步写回 superblock；
+                // 等两次 probe 一致再翻位，避免刚写入的 feature 位被收尾写覆盖。
+                val p1 = runCatching { Ext4InlineGuard.probe(sharedDiskFile) }.getOrNull()
+                Thread.sleep(150)
+                val p2 = runCatching { Ext4InlineGuard.probe(sharedDiskFile) }.getOrNull()
+                if (p1 != null && p2 != null && p1.incompat == p2.incompat) return
+                continue
+            }
             Thread.sleep(100)
         }
         throw IllegalStateException("旧后端未完全退出，拒绝翻转共享盘 feature 位")
@@ -301,7 +311,6 @@ class LinuxService : Service() {
         val oci = ensureGvxImage(distro)
         // Control socket used by the embedded terminal (librungvx exec -it).
         val ctrlSock = File(rootDir, "gvx-ctrl.sock")
-        runCatching { ctrlSock.delete() }
         val args = listOf(
             "run",
             "-S", ctrlSock.absolutePath,
@@ -313,22 +322,41 @@ class LinuxService : Service() {
             "-image", oci.absolutePath,
             "/usr/sbin/sshd", "-D", "-e",
         )
-        val proc = Gvx.start(this, args)
-        gvxProcess = proc
-        runningBackend = Backend.GVX
-        val deadline = System.currentTimeMillis() + 45_000L
-        while (System.currentTimeMillis() < deadline) {
-            if (!proc.isAlive) throw IllegalStateException("gvx 进程提前退出（code=${proc.exitValue()}）")
+        var attempt = 0
+        while (true) {
+            runCatching { ctrlSock.delete() }
+            // 启动前再确认一次 feature 位（幂等）：旧后端收尾写回可能覆盖主逻辑里刚写的位。
+            Ext4InlineGuard.ensure(sharedDisk, true)
+            val proc = Gvx.start(this, args)
+            gvxProcess = proc
+            runningBackend = Backend.GVX
+            val deadline = System.currentTimeMillis() + 45_000L
             try {
-                Socket().use { sock ->
-                    sock.connect(InetSocketAddress("127.0.0.1", 2224), 300)
-                    return "SSH 已就绪: root@*:2224"
+                while (System.currentTimeMillis() < deadline) {
+                    if (!proc.isAlive) throw IllegalStateException("gvx 进程提前退出（code=${proc.exitValue()}）")
+                    try {
+                        Socket().use { sock ->
+                            sock.connect(InetSocketAddress("127.0.0.1", 2224), 300)
+                            return "SSH 已就绪: root@*:2224"
+                        }
+                    } catch (_: Throwable) {
+                        Thread.sleep(300)
+                    }
                 }
-            } catch (_: Throwable) {
-                Thread.sleep(300)
+                return "SSH 启动失败: 等待 2224 端口超时"
+            } catch (t: Throwable) {
+                val earlyExit = !proc.isAlive && runCatching { proc.exitValue() == 1 }.getOrDefault(false)
+                if (attempt == 0 && earlyExit) {
+                    // 典型原因是 superblock feature 位被旧后端收尾写回覆盖（gvx 退出码 1）：
+                    // 重新置位后再试一次。
+                    attempt++
+                    gvxProcess = null
+                    Thread.sleep(200)
+                    continue
+                }
+                throw t
             }
         }
-        return "SSH 启动失败: 等待 2224 端口超时"
     }
 
     private fun ensureBundledImage(distro: GuestDistro) {

@@ -24,7 +24,12 @@ internal object Ext4InlineGuard {
     private const val OFF_INCOMPAT = 0x60L  // absolute 1120
     private const val EXT4_MAGIC = 0xEF53
     private const val INCOMPAT_INLINE_DATA = 0x8000
-    private const val INCOMPAT_PROFILE = 0x00d2 // GVXIP-002 (filetype|meta_bg|extents|64bit) with inline_data cleared
+    private const val INCOMPAT_RECOVER = 0x0004
+    private const val INCOMPAT_PROFILE = 0x00d2 // GVXIP-002 (filetype|meta_bg|extents|64bit)
+    // RECOVER is a transient mount-state bit: both gvx ext4lite and the native
+    // Linux kernel set it while the volume is mounted. Ignore it when checking
+    // the on-disk profile, and clear it when flipping offline.
+    private const val INCOMPAT_IGNORED = INCOMPAT_INLINE_DATA or INCOMPAT_RECOVER
     private const val STATE_ERROR = 0x0002
 
     data class Probe(
@@ -52,7 +57,7 @@ internal object Ext4InlineGuard {
                 incompat = incompat,
                 state = state,
                 inlineData = incompat and INCOMPAT_INLINE_DATA != 0,
-                isGvxProfile = magic == EXT4_MAGIC && (incompat and INCOMPAT_INLINE_DATA.inv()) == INCOMPAT_PROFILE,
+                isGvxProfile = magic == EXT4_MAGIC && (incompat and INCOMPAT_IGNORED.inv()) == INCOMPAT_PROFILE,
                 needsFsck = state and STATE_ERROR != 0,
             )
         }
@@ -66,16 +71,24 @@ internal object Ext4InlineGuard {
                 "共享盘不是 GVXIP-002 格式（magic=0x${p.magic.toString(16)}, incompat=0x${p.incompat.toString(16)}），需先迁移"
             )
         }
-        if (p.inlineData == wantInlineData) return false
         val updated = if (wantInlineData) {
-            p.incompat or INCOMPAT_INLINE_DATA
+            (p.incompat and INCOMPAT_RECOVER.inv()) or INCOMPAT_INLINE_DATA
         } else {
-            p.incompat and INCOMPAT_INLINE_DATA.inv()
+            p.incompat and INCOMPAT_IGNORED.inv()
         }
+        if (updated == p.incompat) return false
         RandomAccessFile(file, "rw").use { raf ->
             raf.seek(SUPERBLOCK_BASE + OFF_INCOMPAT)
             raf.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(updated).array())
             raf.fd.sync()
+        }
+        // 旧后端（go-linux）的收尾写回可能在关闭后异步落盘并覆盖 feature 位，回读确认写入生效。
+        val after = probe(file)
+        if (after.incompat != updated) {
+            throw IllegalStateException(
+                "共享盘 feature 位写入未生效（期望 0x${updated.toString(16)}, " +
+                    "实际 0x${after.incompat.toString(16)}），可能有后端仍在写盘"
+            )
         }
         return true
     }
