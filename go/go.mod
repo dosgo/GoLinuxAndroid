@@ -5,7 +5,7 @@ go 1.26.0
 require github.com/goccy/go-linux v0.1.1
 
 // Android patches and SMP JIT support.
-replace github.com/goccy/go-linux => github.com/dosgo/go-linux v0.1.2-dosgo.1.0.20261227071546-5fad81bdca10
+replace github.com/goccy/go-linux => github.com/dosgo/go-linux v0.1.2-dosgo.1.0.20261227083346-7e351bb2a7a7
 
 require (
 	github.com/goccy/linuxwasm2go v0.5.0 // indirect

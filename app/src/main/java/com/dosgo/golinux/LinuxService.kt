@@ -322,11 +322,19 @@ class LinuxService : Service() {
             "-image", oci.absolutePath,
             "/usr/sbin/sshd", "-D", "-e",
         )
-        var attempt = 0
+        var attempt = 1
         while (true) {
             runCatching { ctrlSock.delete() }
             // 启动前再确认一次 feature 位（幂等）：旧后端收尾写回可能覆盖主逻辑里刚写的位。
-            Ext4InlineGuard.ensure(sharedDisk, true)
+            try {
+                Ext4InlineGuard.ensure(sharedDisk, true)
+            } catch (t: Throwable) {
+                if (attempt >= GVX_BOOT_ATTEMPTS) throw t
+                LinuxState.log(logLine("gvx 启动前翻转共享盘失败（第 $attempt 次），重试: ${t.message ?: t}"))
+                attempt++
+                Thread.sleep(300)
+                continue
+            }
             val proc = Gvx.start(this, args)
             gvxProcess = proc
             runningBackend = Backend.GVX
@@ -345,13 +353,15 @@ class LinuxService : Service() {
                 }
                 return "SSH 启动失败: 等待 2224 端口超时"
             } catch (t: Throwable) {
-                val earlyExit = !proc.isAlive && runCatching { proc.exitValue() == 1 }.getOrDefault(false)
-                if (attempt == 0 && earlyExit) {
-                    // 典型原因是 superblock feature 位被旧后端收尾写回覆盖（gvx 退出码 1）：
-                    // 重新置位后再试一次。
+                // go-linux 的 Close() 是直接停止 VM（不做 guest umount），盘会停在
+                // RECOVER=1 且有未回放 journal 的状态；gvx 首次挂载回放 journal 时会把
+                // superblock 恢复成旧值并退出。此时盘已被改回 0xd6，重新置位再启动即可，
+                // 所以进程提前退出（任意退出码）都重试。
+                if (attempt < GVX_BOOT_ATTEMPTS && !proc.isAlive) {
+                    LinuxState.log(logLine("gvx 第 $attempt 次启动失败（${t.message ?: t}），重新置位后重试"))
                     attempt++
                     gvxProcess = null
-                    Thread.sleep(200)
+                    Thread.sleep(300)
                     continue
                 }
                 throw t
@@ -491,6 +501,7 @@ class LinuxService : Service() {
         private const val NOTIFY_ID = 1001
         private const val SSH_LISTEN = "0.0.0.0:2224"
         private const val SYNC_INTERVAL_MS = 5_000L
+        private const val GVX_BOOT_ATTEMPTS = 3
         private const val SETTINGS_PREFS = "golinux_settings"
         private const val KEY_MEMORY_MB = "memory_mb"
         private const val DEFAULT_MEMORY_MB = 1024
